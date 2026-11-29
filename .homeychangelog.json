@@ -727,5 +727,8 @@
   },
   "3.5.63": {
     "en": "Reduced duplicate polling for the Roborock S7 Max Ultra and prevented optional read timeouts from marking it unavailable after a successful status check."
+  },
+  "3.5.64": {
+    "en": "Updated the Roborock S7 Max Ultra to use a fresh UDP socket per request and renew the miIO handshake only when needed."
   }
 }
