@@ -721,5 +721,8 @@
   },
   "3.5.61": {
     "en": "Advanced Roborock now refreshes the S7 Max Ultra’s miIO handshake before status polling to help reduce intermittent timeouts."
+  },
+  "3.5.62": {
+    "en": "Fixed Advanced Roborock polling continuing after reconnect"
   }
 }
