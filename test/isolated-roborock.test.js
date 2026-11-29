@@ -101,3 +101,37 @@ test('isolated Roborock client handshakes afresh, executes direct calls and clos
     server.close();
   }
 });
+
+test('isolated handshake diagnostics distinguish rejected datagrams from a late hello', async () => {
+  const server = dgram.createSocket('udp4');
+  try {
+    await new Promise((resolve, reject) => {
+      server.once('error', reject);
+      server.bind(0, '127.0.0.1', resolve);
+    });
+    let requests = 0;
+    server.on('message', (message, peer) => {
+      requests++;
+      assert.equal(message.length, 32);
+      server.send(Buffer.alloc(10), peer.port, peer.address);
+      const lateHello = Buffer.alloc(32, 0xff);
+      lateHello.writeUInt32BE(0x21310020, 0);
+      lateHello.writeUInt32BE(1234, 8);
+      lateHello.writeUInt32BE(100, 12);
+      setTimeout(() => server.send(lateHello, peer.port, peer.address), 2150);
+    });
+    const reports = [];
+    await assert.rejects(openRoborockConnection({
+      address: '127.0.0.1',
+      token: '01'.repeat(16),
+      model: 'roborock.vacuum.a65',
+      port: server.address().port,
+      reportHandshake: (report) => reports.push(report),
+    }), { code: 'timeout' });
+    assert.equal(requests, 1);
+    assert.equal(reports.length, 1);
+    assert.match(reports[0], /^timeout, reply=late, reply_ms=\d+, rejected_datagrams=1, send_callback=ok,/);
+  } finally {
+    server.close();
+  }
+});

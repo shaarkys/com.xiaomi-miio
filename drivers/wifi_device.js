@@ -45,7 +45,7 @@ class MiWifiDeviceDevice extends Homey.Device {
             this.homey.clearTimeout(this.recreateTimeout);
             if (this.miio) {
                 try {
-                    this.miio?.destroy();
+                    this.destroyMiioConnection(this.miio);
                 } catch (e) {
                     /* ignore double-close */
                 }
@@ -65,7 +65,7 @@ class MiWifiDeviceDevice extends Homey.Device {
             this.homey.clearTimeout(this.recreateTimeout);
             if (this.miio) {
                 try {
-                    this.miio?.destroy();
+                    this.destroyMiioConnection(this.miio);
                 } catch (e) {
                     /* ignore double-close */
                 }
@@ -318,6 +318,10 @@ class MiWifiDeviceDevice extends Homey.Device {
         }
     }
 
+    destroyMiioConnection(connection) {
+        return connection?.destroy();
+    }
+
     /* create device instance and start polling */
     async createDevice() {
         if (this._wifiStopped) return;
@@ -342,7 +346,7 @@ class MiWifiDeviceDevice extends Homey.Device {
 
             // dispose of an old miio instance safely
             try {
-                this.miio?.destroy();
+                this.destroyMiioConnection(this.miio);
             } catch (e) {
                 /* ignore */
             }
@@ -353,7 +357,7 @@ class MiWifiDeviceDevice extends Homey.Device {
                 token: this.getSetting('token')
             });
             if (this._wifiStopped) {
-                try { device?.destroy(); } catch (e) { /* already closed */ }
+                try { this.destroyMiioConnection(device); } catch (e) { /* already closed */ }
                 return;
             }
             this.miio = device;
@@ -416,7 +420,7 @@ class MiWifiDeviceDevice extends Homey.Device {
 
         if (this.miio) {
             try {
-                this.miio?.destroy();
+                this.destroyMiioConnection(this.miio);
             } catch (e) {
                 /* ignore double-close */
             }

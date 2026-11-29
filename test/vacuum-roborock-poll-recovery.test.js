@@ -20,6 +20,7 @@ const VacuumDevice = require('../drivers/vacuum_mi_rockrobo_vacuum_advanced/devi
 const App = require('../app.js');
 Module._load = originalModuleLoad;
 const DeviceInfo = require('miio/lib/device_info');
+const MiioVacuum = require('miio/lib/devices/vacuum');
 
 function createTimers() {
   const timeouts = [];
@@ -226,6 +227,59 @@ test('a failed pre-poll hello sends no status request on the old socket and keep
   assert.ok(logs.includes('Roborock miIO handshake timed out before status poll'));
   assert.match(errors[0].message, /fresh connection handshake failed/);
   assert.deepEqual(timeouts.map((timer) => timer.delay), [60000]);
+});
+
+test('ordinary Roborock reconnect retires a library poll even when its request has not finished', async (t) => {
+  const timers = [];
+  t.mock.method(globalThis, 'setTimeout', (callback, delay) => {
+    const timer = { callback, delay, cancelled: false };
+    timers.push(timer);
+    return timer;
+  });
+  t.mock.method(globalThis, 'clearTimeout', (timer) => { if (timer) timer.cancelled = true; });
+  let released = false;
+  let holdReads = false;
+  const pending = [];
+  const afterRelease = [];
+  const api = {
+    model: 'roborock.vacuum.a65',
+    parent: { _socket: {} },
+    async call(method) {
+      if (released) afterRelease.push(method);
+      if (holdReads) await new Promise(resolve => pending.push(resolve));
+      return method === 'get_status' ? [{ state: 8, battery: 90 }] : [{}];
+    }
+  };
+  const previous = new MiioVacuum({ api, ref: { release() { released = true; } } });
+  await previous.init();
+  const firstTimer = timers.at(-1);
+  holdReads = true;
+  const inFlight = firstTimer.callback();
+  assert.equal(pending.length, 2);
+
+  const replacement = Object.assign(new EventEmitter(), { miioModel: api.model, handle: { api } });
+  t.mock.method(require('miio'), 'device', async () => replacement);
+  const { device } = createVacuum(previous);
+  delete device.createDevice;
+  const logs = [];
+  device.log = line => logs.push(line);
+  device.getSetting = () => '';
+  device.pollDevice = () => {};
+  device._lastSharedConnection = { api, socket: api.parent._socket };
+  await device.createDevice();
+  assert.equal(device.miio, replacement);
+  assert.equal(firstTimer.cancelled, true);
+  assert.equal(released, true);
+  assert.match(logs.at(-1), /reused DeviceInfo, socket=reused/);
+
+  holdReads = false;
+  pending.forEach(resolve => resolve());
+  await inFlight;
+  const lateTimer = timers.at(-1);
+  assert.notEqual(lateTimer, firstTimer);
+  await lateTimer.callback();
+  assert.deepEqual(afterRelease, []);
+  assert.equal(timers.at(-1), lateTimer);
 });
 
 test('a delivered cleaning action restores polling after an outage and sends the command once', async () => {
