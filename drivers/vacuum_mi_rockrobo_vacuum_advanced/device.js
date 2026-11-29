@@ -9,6 +9,8 @@ const checkResult = require('miio/lib/checkResult');
 const { openRoborockConnection } = require('../../lib/isolated-roborock');
 
 const S7_MAX_ULTRA = 'roborock.vacuum.a65';
+const SUPPLEMENTAL_READS = ['get_consumable', 'get_clean_summary', 'get_room_mapping'];
+const S7_SUPPLEMENTAL_INTERVAL_MS = 5 * 60 * 1000;
 
 /* basic supported devices */
 // https://home.miot-spec.com/spec/rockrobo.vacuum.v1
@@ -280,15 +282,24 @@ class MiRobotAdvancedDevice extends Device {
 
   async _createSharedConnection() {
     const model = this.miio?.miioModel || this.getStoreValue?.('model');
-    if (this._wifiStopped || model !== S7_MAX_ULTRA) return super.createDevice();
+    if (this._wifiStopped) return;
 
-    const attempt = (this._sharedConnectionAttempts || 0) + 1;
-    this._sharedConnectionAttempts = attempt;
     const start = Date.now();
     await super.createDevice();
     if (this._wifiStopped) return;
 
-    const api = this.miio?.handle?.api;
+    const connection = this.miio;
+    const liveModel = connection?.miioModel;
+    if ((liveModel || model) !== S7_MAX_ULTRA) return;
+    if (liveModel === S7_MAX_ULTRA && typeof connection.updatePollDuration === 'function') {
+      // Re-arm the already queued library callback with a no-op. Homey owns periodic reads.
+      connection.internalPoll = () => {};
+      connection.updatePollDuration(30_000);
+    }
+
+    const attempt = (this._sharedConnectionAttempts || 0) + 1;
+    this._sharedConnectionAttempts = attempt;
+    const api = connection?.handle?.api;
     const socket = api?.parent?._socket;
     const previous = this._lastSharedConnection;
     const outcome = !api ? 'failed' : !previous ? 'first client'
@@ -563,29 +574,7 @@ class MiRobotAdvancedDevice extends Device {
           break;
       }
 
-      const consumables = await miio.call("get_consumable", [], { retries: 1 });
-      if (this.miio !== miio) return;
-      this.vacuumConsumables(consumables);
-
-      const totals = await miio.call("get_clean_summary", [], { retries: 1 });
-      if (this.miio !== miio) return;
-      this.vacuumTotals(totals);
-
-      const rooms = await miio.call("get_room_mapping", [], { retries: 1 });
-      if (this.miio !== miio) return;
-      if (rooms !== undefined) {
-        if (rooms.toString() !== 'unknown_method') {
-          if (this.getSetting('rooms') !== rooms.toString() ) {
-            await this.setSettings({ rooms: rooms.toString() });
-            await this.homey.flow.getDeviceTriggerCard('triggerVacuumRoomSegments').trigger(this, {"segments": rooms.toString() }).catch(error => { this.error(error) });
-          }
-        } else {
-          if (this.getSetting('rooms') !== 'Feature Not Supported' ) {
-            await this.setSettings({ rooms: 'Feature Not Supported' });
-          }
-        }
-      }
-      
+      await this._pollSupplementalData(miio);
 
     } catch (error) {
       if (this.miio !== miio) return;
@@ -605,6 +594,53 @@ class MiRobotAdvancedDevice extends Device {
       this.error(error);
     } finally {
       this._pollInProgress = false;
+    }
+  }
+
+  async _pollSupplementalData(miio) {
+    const staggerReads = miio.miioModel === S7_MAX_ULTRA;
+    let methods = SUPPLEMENTAL_READS;
+    if (staggerReads) {
+      const readTimes = this._supplementalReadTimes ??= new Map();
+      const index = this._nextSupplementalRead ?? 0;
+      const method = SUPPLEMENTAL_READS[index];
+      const now = Date.now();
+      if (now < (readTimes.get(method) ?? -Infinity) + S7_SUPPLEMENTAL_INTERVAL_MS) return;
+      readTimes.set(method, now);
+      this._nextSupplementalRead = (index + 1) % SUPPLEMENTAL_READS.length;
+      methods = [method];
+    }
+
+    for (const method of methods) {
+      if (this._wifiStopped || this.miio !== miio) return;
+      try {
+        const result = await miio.call(method, [], { retries: 1 });
+        if (this._wifiStopped || this.miio !== miio) return;
+        if (method === 'get_consumable') {
+          this.vacuumConsumables(result);
+        } else if (method === 'get_clean_summary') {
+          this.vacuumTotals(result);
+        } else {
+          await this._updateRoomMapping(result);
+        }
+      } catch (error) {
+        if (this._wifiStopped || this.miio !== miio) return;
+        if (!staggerReads) throw error;
+        this.error(`Roborock supplemental read ${method} failed: ${error.message}`);
+      }
+    }
+  }
+
+  async _updateRoomMapping(rooms) {
+    if (rooms === undefined) return;
+    const segments = rooms.toString();
+    const supported = segments !== 'unknown_method';
+    const value = supported ? segments : 'Feature Not Supported';
+    if (this.getSetting('rooms') === value) return;
+    await this.setSettings({ rooms: value });
+    if (supported) {
+      await this.homey.flow.getDeviceTriggerCard('triggerVacuumRoomSegments').trigger(this, { segments })
+        .catch(error => { this.error(error); });
     }
   }
 

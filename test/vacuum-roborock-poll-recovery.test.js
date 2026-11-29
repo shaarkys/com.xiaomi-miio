@@ -157,7 +157,7 @@ test('only the S7 Max Ultra sends a fresh hello before each scheduled status pol
     const { device, errors } = createVacuum(connection);
     await device.retrieveDeviceData();
     await device.retrieveDeviceData();
-    assert.deepEqual(requests, model.endsWith('.a65') ? ['hello', 1, 'hello', 5] : [1, 5]);
+    assert.deepEqual(requests, model.endsWith('.a65') ? ['hello', 1, 'hello', 3] : [1, 5]);
     assert.equal(device.miio, connection);
     assert.deepEqual(errors, []);
   }
@@ -207,8 +207,7 @@ test('a recovered Roborock uses the validated connection for later polls and cle
   assert.equal(device.miio, candidate);
   assert.equal(candidate.listenerCount('batteryLevelChanged'), 1);
   assert.equal(original.closed, true);
-  assert.deepEqual(calls, ['get_status', 'get_consumable', 'get_clean_summary', 'get_room_mapping',
-    'app_start', 'get_status', 'get_consumable', 'get_clean_summary', 'get_room_mapping']);
+  assert.deepEqual(calls, ['get_status', 'get_consumable', 'app_start', 'get_status', 'get_clean_summary']);
   assert.deepEqual([errors.length, unavailable.length, timeouts.length], [0, 0, 0]);
 });
 
@@ -280,6 +279,105 @@ test('ordinary Roborock reconnect retires a library poll even when its request h
   await lateTimer.callback();
   assert.deepEqual(afterRelease, []);
   assert.equal(timers.at(-1), lateTimer);
+});
+
+test('only a shared S7 Max Ultra client stops the library poll after initialization', async (t) => {
+  const timers = [];
+  t.mock.method(globalThis, 'setTimeout', (callback, delay) => {
+    const timer = { callback, delay, cancelled: false };
+    timers.push(timer);
+    return timer;
+  });
+  t.mock.method(globalThis, 'clearTimeout', (timer) => { if (timer) timer.cancelled = true; });
+  const connect = t.mock.method(require('miio'), 'device', async () => {});
+
+  for (const model of ['roborock.vacuum.a65', 'roborock.vacuum.s5']) {
+    const requests = [];
+    const shared = new MiioVacuum({
+      api: {
+        model,
+        async call(method) {
+          requests.push(method);
+          return method === 'get_status' ? [{ state: 8, battery: 90 }] : [{}];
+        }
+      },
+      ref: { release() {} }
+    });
+    let originalTimer;
+    connect.mock.mockImplementation(async () => {
+      await shared.init();
+      originalTimer = timers.at(-1);
+      return shared;
+    });
+
+    const { device } = createVacuum(null);
+    delete device.createDevice;
+    device.getSetting = () => '';
+    device.getStoreValue = () => model;
+    device.pollDevice = () => {};
+    device.startCapabilityListeners = () => {};
+    await device.createDevice();
+
+    const s7 = model.endsWith('.a65');
+    assert.equal(originalTimer.cancelled, s7);
+    assert.equal(device.miio, shared);
+    assert.deepEqual(requests, ['get_status', 'get_consumable']);
+    const nextTimer = timers.at(-1);
+    await nextTimer.callback();
+    assert.equal(requests.length, s7 ? 2 : 4);
+    assert.equal(timers.at(-1) === nextTimer, s7);
+    await device.destroyMiioConnection(shared);
+    assert.equal(timers.at(-1).cancelled, true);
+  }
+});
+
+test('S7 Max Ultra rotates optional reads without letting a timeout invalidate status', async (t) => {
+  const start = Date.now();
+  let now = start;
+  t.mock.method(Date, 'now', () => now);
+  const requests = [];
+  const { device, errors, timeouts, unavailable } = createVacuum({
+    miioModel: 'roborock.vacuum.a65',
+    handle: { api: { packet: {}, handshake: async () => {} } },
+    async call(method) {
+      requests.push(method);
+      if (method === 'get_status') return [{ state: 15, battery: 90 }];
+      if (method === 'get_room_mapping') return [[16, 17]];
+      if (method === 'get_clean_summary') return [3600, 1000000, 1];
+      throw Object.assign(new Error('Call to device timed out'), { code: 'timeout' });
+    }
+  });
+  const changes = [];
+  const segments = [];
+  device.getSetting = () => undefined;
+  device.setSettings = async (values) => { changes.push(values); };
+  device.homey.flow = {
+    getDeviceTriggerCard: () => ({
+      trigger: async (_device, tokens) => { segments.push(tokens); }
+    })
+  };
+
+  for (const seconds of [0, 30, 60, 90, 299, 300, 330]) {
+    now = start + seconds * 1000;
+    await device.retrieveDeviceData();
+  }
+  assert.deepEqual(requests, [
+    'get_status', 'get_consumable',
+    'get_status', 'get_clean_summary',
+    'get_status', 'get_room_mapping',
+    'get_status',
+    'get_status',
+    'get_status', 'get_consumable',
+    'get_status', 'get_clean_summary'
+  ]);
+  assert.equal(device.getAvailable(), true);
+  assert.equal(device._statusFailed, false);
+  assert.equal(device.pollingInterval.active, true);
+  assert.deepEqual(unavailable, []);
+  assert.deepEqual(timeouts, []);
+  assert.deepEqual(errors, Array(2).fill('Roborock supplemental read get_consumable failed: Call to device timed out'));
+  assert.deepEqual(changes, [{ rooms: '16,17' }]);
+  assert.deepEqual(segments, [{ segments: '16,17' }]);
 });
 
 test('a delivered cleaning action restores polling after an outage and sends the command once', async () => {
