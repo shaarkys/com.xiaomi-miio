@@ -724,5 +724,8 @@
   },
   "3.5.62": {
     "en": "Fixed Advanced Roborock polling continuing after reconnect"
+  },
+  "3.5.63": {
+    "en": "Reduced duplicate polling for the Roborock S7 Max Ultra and prevented optional read timeouts from marking it unavailable after a successful status check."
   }
 }
