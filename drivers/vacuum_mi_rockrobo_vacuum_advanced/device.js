@@ -6,11 +6,15 @@ const Util = require('../../lib/util.js');
 const { models } = require('miio');
 const MiioVacuum = require('miio/lib/devices/vacuum');
 const checkResult = require('miio/lib/checkResult');
-const { openRoborockConnection } = require('../../lib/isolated-roborock');
+const { openRoborockConnection, openPerCommandRoborockConnection, PerCommandRoborock } = require('../../lib/isolated-roborock');
 
 const S7_MAX_ULTRA = 'roborock.vacuum.a65';
 const SUPPLEMENTAL_READS = ['get_consumable', 'get_clean_summary', 'get_room_mapping'];
 const S7_SUPPLEMENTAL_INTERVAL_MS = 5 * 60 * 1000;
+
+function hasValidStatus(result) {
+  return Array.isArray(result) && Number.isInteger(result[0]?.state) && Number.isFinite(result[0].battery);
+}
 
 /* basic supported devices */
 // https://home.miot-spec.com/spec/rockrobo.vacuum.v1
@@ -289,6 +293,7 @@ class MiRobotAdvancedDevice extends Device {
     if (this._wifiStopped) return;
 
     const connection = this.miio;
+    if (connection instanceof PerCommandRoborock || (model === S7_MAX_ULTRA && !connection)) return;
     const liveModel = connection?.miioModel;
     if ((liveModel || model) !== S7_MAX_ULTRA) return;
     if (liveModel === S7_MAX_ULTRA && typeof connection.updatePollDuration === 'function') {
@@ -308,6 +313,31 @@ class MiRobotAdvancedDevice extends Device {
       : previous.socket === socket ? 'reused' : 'changed';
     this.log(`Roborock shared setup #${attempt}: ${outcome}, socket=${socketState}, ${Date.now() - start}ms`);
     if (api) this._lastSharedConnection = { api, socket };
+  }
+
+  async openMiioConnection() {
+    if (this.getStoreValue?.('model') !== S7_MAX_ULTRA) return super.openMiioConnection();
+
+    // The Wi-Fi base marks a newly opened client available. Require status before that.
+    const connection = await this._openPerCommandConnection('setup');
+    try {
+      const result = await connection.call('get_status', [], { retries: 2 });
+      if (!hasValidStatus(result)) throw new Error('Incomplete vacuum status');
+      this.log('Roborock per-command UDP client confirmed status during setup');
+      return connection;
+    } catch (error) {
+      await connection.destroy();
+      throw error;
+    }
+  }
+
+  _openPerCommandConnection(source) {
+    return openPerCommandRoborockConnection({
+      address: this.getSetting('address'),
+      token: this.getSetting('token'),
+      model: S7_MAX_ULTRA,
+      report: message => this.log(`Roborock per-command UDP (${source}): ${message}`),
+    });
   }
 
   destroyMiioConnection(connection) {
@@ -380,7 +410,11 @@ class MiRobotAdvancedDevice extends Device {
     this.log('Poll failed; retrying device connection in 60s');
     this.recreateTimeout = this.homey.setTimeout(() => {
       this.recreateTimeout = null;
-      this.createDevice();
+      if (this.miio instanceof PerCommandRoborock) {
+        this.pollDevice();
+      } else {
+        this.createDevice();
+      }
     }, 60000);
   }
 
@@ -401,44 +435,44 @@ class MiRobotAdvancedDevice extends Device {
       if (this._cleaningWrites?.size) await Promise.allSettled(this._cleaningWrites);
       if (this._wifiStopped || this._connectionSetup || this.miio !== previous) return;
       const model = previous?.miioModel || this.getStoreValue('model');
-      const reportHandshake = model === S7_MAX_ULTRA ? (report) => {
-        this.log(`Roborock isolated UDP handshake (${source}): ${report}`);
-      } : undefined;
-      candidate = await openRoborockConnection({
-        address: this.getSetting('address'),
-        token: this.getSetting('token'),
-        model,
-        reportHandshake,
-      });
+      const usePerCommand = model === S7_MAX_ULTRA;
+      const reuseSession = usePerCommand && previous instanceof PerCommandRoborock;
+      if (!reuseSession) {
+        candidate = usePerCommand
+          ? await this._openPerCommandConnection(source)
+          : await openRoborockConnection({
+            address: this.getSetting('address'),
+            token: this.getSetting('token'),
+            model,
+          });
+      }
       if (this._wifiStopped || this._creatingDevice || this.miio !== previous) return;
 
       stage = 'get_status';
+      const connection = reuseSession ? previous : candidate;
       const statusStart = Date.now();
-      const result = await candidate.call('get_status', [], { retries: 1 });
+      const result = await connection.call('get_status', [], { retries: 1 });
       if (this._wifiStopped || this._creatingDevice || this.miio !== previous) return;
-      if (!Array.isArray(result) || !Number.isInteger(result[0]?.state)
-        || !Number.isFinite(result[0]?.battery)) {
-        throw new Error('Incomplete vacuum status');
-      }
-      if (model === S7_MAX_ULTRA) {
-        this.log(`Roborock isolated get_status (${source}): valid reply after ${Date.now() - statusStart}ms`);
+      if (!hasValidStatus(result)) throw new Error('Incomplete vacuum status');
+      if (usePerCommand) {
+        this.log(`Roborock per-command UDP get_status (${source}): valid reply after ${Date.now() - statusStart}ms`);
       }
 
-      // The same client must carry subsequent reads and Flow commands.
-      const connection = candidate;
-      current = connection;
-      this.miio = connection;
-      candidate = null;
-      try {
-        if (previous) {
-          previous.removeAllListeners?.();
-          await this.destroyMiioConnection(previous);
+      if (!reuseSession) {
+        current = connection;
+        this.miio = connection;
+        candidate = null;
+        try {
+          if (previous) {
+            previous.removeAllListeners?.();
+            await this.destroyMiioConnection(previous);
+          }
+        } catch (error) {
+          this.error('Could not release the previous vacuum connection', error);
         }
-      } catch (error) {
-        this.error('Could not release the previous vacuum connection', error);
+        if (this._wifiStopped || this.miio !== connection) return;
+        await this.startCapabilityListeners();
       }
-      if (this._wifiStopped || this.miio !== connection) return;
-      await this.startCapabilityListeners();
       if (this._wifiStopped || this.miio !== connection) return;
       this._statusFailed = false;
       this.homey.clearTimeout(this.recreateTimeout);
@@ -447,7 +481,8 @@ class MiRobotAdvancedDevice extends Device {
       if (this._wifiStopped || this.miio !== connection) return;
       stage = 'availability update';
       if (!this.getAvailable()) await this.setAvailable();
-      this.log('Vacuum status recovered on a fresh miIO connection');
+      this.log(reuseSession ? 'Vacuum status recovered on a new UDP socket within the current miIO session'
+        : 'Vacuum status recovered on a fresh miIO connection');
       return { connection, result };
     } catch (error) {
       if (this._wifiStopped || this.miio !== current) return;
@@ -469,25 +504,13 @@ class MiRobotAdvancedDevice extends Device {
     this._pollInProgress = true;
     try {
       let result;
-      let refreshingHandshake = miio.miioModel === S7_MAX_ULTRA;
       try {
-        if (refreshingHandshake) {
-          const api = miio.handle.api;
-          // The pinned miio client skips its hello while the last device stamp is fresh.
-          // Expire it to refresh the handshake on the same socket and request sequence.
-          if (!api.handshakePromise) api.packet._serverStampTime = 0;
-          await (api.handshakePromise || api.handshake());
-          if (this._wifiStopped || this.miio !== miio) return;
-          refreshingHandshake = false;
-        }
         // miio counts total attempts. A second attempt uses a fresh request ID after a timeout.
         result = await miio.call("get_status", [], { retries: 2 });
       } catch (error) {
         if (this._wifiStopped || this.miio !== miio) return;
-        if (miio.miioModel === S7_MAX_ULTRA && error.code === 'timeout') {
-          this.log(refreshingHandshake ? 'Roborock miIO handshake timed out before status poll'
-            : 'Roborock get_status timed out after pre-poll handshake');
-        }
+        // The per-command transport already renewed the handshake and retried on a new socket.
+        if (miio instanceof PerCommandRoborock) throw error;
         // Keep model-specific command implementations on their original clients.
         if (error.code !== 'timeout' || models[miio.miioModel] !== MiioVacuum) throw error;
         this._statusFailed = true;
@@ -497,8 +520,8 @@ class MiRobotAdvancedDevice extends Device {
         result = recovery.result;
       }
       if (this.miio !== miio) return;
-      if (miio.miioModel === S7_MAX_ULTRA && this._lastStatusClient !== miio
-        && Number.isInteger(result?.[0]?.state) && Number.isFinite(result[0].battery)) {
+      if (miio instanceof PerCommandRoborock && !hasValidStatus(result)) throw new Error('Incomplete vacuum status');
+      if (miio.miioModel === S7_MAX_ULTRA && this._lastStatusClient !== miio && hasValidStatus(result)) {
         this._lastStatusClient = miio;
         this.log('Roborock poll: first valid status on this client');
       }

@@ -322,6 +322,10 @@ class MiWifiDeviceDevice extends Homey.Device {
         return connection?.destroy();
     }
 
+    openMiioConnection() {
+        return miio.device({ address: this.getSetting('address'), token: this.getSetting('token') });
+    }
+
     /* create device instance and start polling */
     async createDevice() {
         if (this._wifiStopped) return;
@@ -352,10 +356,7 @@ class MiWifiDeviceDevice extends Homey.Device {
             }
             this.miio = null;
 
-            const device = await miio.device({
-                address: this.getSetting('address'),
-                token: this.getSetting('token')
-            });
+            const device = await this.openMiioConnection();
             if (this._wifiStopped) {
                 try { this.destroyMiioConnection(device); } catch (e) { /* already closed */ }
                 return;

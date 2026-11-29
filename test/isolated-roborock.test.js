@@ -4,8 +4,9 @@ const assert = require('node:assert/strict');
 const test = require('node:test');
 const crypto = require('node:crypto');
 const dgram = require('node:dgram');
+const { once } = require('node:events');
 const Vacuum = require('miio/lib/devices/vacuum');
-const { openRoborockConnection } = require('../lib/isolated-roborock');
+const { openRoborockConnection, openPerCommandRoborockConnection } = require('../lib/isolated-roborock');
 
 function decryptRequest(message, token) {
   const key = crypto.createHash('md5').update(token).digest();
@@ -132,6 +133,76 @@ test('isolated handshake diagnostics distinguish rejected datagrams from a late 
     assert.equal(reports.length, 1);
     assert.match(reports[0], /^timeout, reply=late, reply_ms=\d+, rejected_datagrams=1, send_callback=ok,/);
   } finally {
+    server.close();
+  }
+});
+
+test('per-command Roborock keeps its clock and IDs across sockets and never replays a write', async (t) => {
+  const token = Buffer.alloc(16, 1);
+  const server = dgram.createSocket('udp4');
+  await new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.bind(0, '127.0.0.1', resolve);
+  });
+  const socketClosures = [];
+  const createSocket = dgram.createSocket;
+  t.mock.method(dgram, 'createSocket', (...args) => {
+    const socket = createSocket(...args);
+    socketClosures.push(once(socket, 'close'));
+    return socket;
+  });
+  const requests = [];
+  const status = [{ state: 8, battery: 77 }];
+  let dropStatus = false;
+  server.on('message', (message, peer) => {
+    if (message.length === 32) {
+      const reply = Buffer.alloc(32, 0xff);
+      reply.writeUInt32BE(0x21310020, 0);
+      reply.writeUInt32BE(1234, 8);
+      reply.writeUInt32BE(100, 12);
+      requests.push({ method: 'hello', port: peer.port });
+      server.send(reply, peer.port, peer.address);
+      return;
+    }
+    assert.equal(message.readUInt32BE(8), 1234);
+    const request = decryptRequest(message, token);
+    requests.push({ ...request, port: peer.port });
+    if (request.method === 'app_start') return;
+    if (dropStatus) {
+      dropStatus = false;
+      return;
+    }
+    server.send(encryptedReply(request, status, token), peer.port, peer.address);
+  });
+
+  let connection;
+  try {
+    connection = await openPerCommandRoborockConnection({
+      address: '127.0.0.1', token: token.toString('hex'), model: 'roborock.vacuum.a65',
+      port: server.address().port,
+    });
+    const read = () => connection.call('get_status', [], { retries: 2 });
+    assert.deepEqual(await Promise.all([read(), read()]), [status, status]);
+    connection.handle.api.lastHandshake -= 120_000;
+    assert.deepEqual(await read(), status);
+    dropStatus = true;
+    assert.deepEqual(await read(), status);
+    await assert.rejects(connection.call('app_start', [], { retries: 2 }), { code: 'timeout' });
+    assert.deepEqual(await read(), status);
+    await connection.destroy();
+    await assert.rejects(read(), /Vacuum connection was stopped/);
+
+    assert.deepEqual(requests.map(({ method }) => method), [
+      'hello', 'get_status', 'get_status',
+      'hello', 'get_status',
+      'get_status', 'hello', 'get_status',
+      'app_start', 'hello', 'get_status',
+    ]);
+    assert.deepEqual(requests.filter(request => request.id).map(request => request.id), [1, 2, 3, 4, 5, 6, 7]);
+    assert.equal(socketClosures.length, requests.length);
+    await Promise.all(socketClosures);
+  } finally {
+    if (connection) await connection.destroy();
     server.close();
   }
 });

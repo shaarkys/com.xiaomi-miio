@@ -6,12 +6,17 @@ const Module = require('node:module');
 const { EventEmitter } = require('node:events');
 
 let openRecoveryConnection;
+class PerCommandRoborock extends EventEmitter {}
 const originalModuleLoad = Module._load;
 Module._load = function loadWithHomeyStub(request, parent, isMain) {
   if (request === 'homey') return { Device: class Device {}, App: class App {} };
   if (request === './lib/MiHub') return class MiHub {};
   if (request === '../../lib/isolated-roborock') {
-    return { openRoborockConnection: (options) => openRecoveryConnection(options) };
+    return {
+      openRoborockConnection: (options) => openRecoveryConnection(options),
+      openPerCommandRoborockConnection: (options) => openRecoveryConnection(options),
+      PerCommandRoborock
+    };
   }
   return originalModuleLoad.call(this, request, parent, isMain);
 };
@@ -129,7 +134,7 @@ test('Advanced Roborock retries a timed-out status read without requiring model 
   assert.equal(fixture.timeouts.length, 0);
 });
 
-test('only the S7 Max Ultra sends a fresh hello before each scheduled status poll on the same client', async () => {
+test('the driver does not force a handshake before each scheduled status poll', async () => {
   for (const model of ['roborock.vacuum.a65', 'roborock.vacuum.a62']) {
     const requests = [];
     const hello = Buffer.alloc(32, 0xff);
@@ -157,7 +162,7 @@ test('only the S7 Max Ultra sends a fresh hello before each scheduled status pol
     const { device, errors } = createVacuum(connection);
     await device.retrieveDeviceData();
     await device.retrieveDeviceData();
-    assert.deepEqual(requests, model.endsWith('.a65') ? ['hello', 1, 'hello', 3] : [1, 5]);
+    assert.deepEqual(requests, model.endsWith('.a65') ? [1, 3] : [1, 5]);
     assert.equal(device.miio, connection);
     assert.deepEqual(errors, []);
   }
@@ -211,21 +216,60 @@ test('a recovered Roborock uses the validated connection for later polls and cle
   assert.deepEqual([errors.length, unavailable.length, timeouts.length], [0, 0, 0]);
 });
 
-test('a failed pre-poll hello sends no status request on the old socket and keeps the existing reconnect path', async () => {
-  const { original, device, errors, timeouts } = createTimedOutRoborock();
-  const logs = [];
-  let statusReads = 0;
-  device.log = (message) => logs.push(message);
-  original.call = async () => { statusReads++; };
-  original.handle.api.handshake = async () => {
-    throw Object.assign(new Error('hello timed out'), { code: 'timeout' });
-  };
-  openRecoveryConnection = async () => { throw new Error('isolated hello timed out'); };
+test('an exhausted S7 Max Ultra poll backs off and retains the per-command session', async () => {
+  const { original, device, errors, timeouts, fire } = createTimedOutRoborock();
+  device.miio = Object.assign(new PerCommandRoborock(), original);
+  const session = device.miio;
+  let pollingRestarts = 0;
+  device.pollDevice = () => { pollingRestarts++; };
+  openRecoveryConnection = async () => assert.fail('must keep the current miIO session');
+
   await device.retrieveDeviceData();
-  assert.equal(statusReads, 0);
-  assert.ok(logs.includes('Roborock miIO handshake timed out before status poll'));
-  assert.match(errors[0].message, /fresh connection handshake failed/);
+  assert.match(errors[0].message, /Call to device timed out/);
   assert.deepEqual(timeouts.map((timer) => timer.delay), [60000]);
+  fire(timeouts[0]);
+  assert.equal(pollingRestarts, 1);
+  assert.equal(device.createCalls, undefined);
+  assert.equal(device.miio, session);
+});
+
+test('S7 Max Ultra setup and Flow recovery validate and reuse the per-command client', async (t) => {
+  const { device } = createVacuum(null);
+  delete device.createDevice;
+  device.getStoreValue = () => 'roborock.vacuum.a65';
+  device.getSetting = () => '';
+  device.startCapabilityListeners = () => {};
+  device.pollDevice = () => {};
+  await device.setUnavailable('starting');
+  const requests = [];
+  const connection = Object.assign(new PerCommandRoborock(), {
+    miioModel: 'roborock.vacuum.a65',
+    async call(method) {
+      requests.push(method);
+      if (method === 'get_status') return [{ state: 15, battery: 90 }];
+      return ['ok'];
+    },
+    async destroy() { this.closed = true; }
+  });
+  let opened = 0;
+  openRecoveryConnection = async ({ model }) => {
+    assert.equal(model, 'roborock.vacuum.a65');
+    assert.equal(++opened, 1);
+    return connection;
+  };
+  const stock = t.mock.method(require('miio'), 'device', async () => assert.fail('must use per-command'));
+  await device.createDevice();
+  assert.equal(device.miio, connection);
+  assert.equal(device.getAvailable(), true);
+  assert.equal(stock.mock.callCount(), 0);
+  assert.deepEqual(requests, ['get_status']);
+
+  await device.setUnavailable('timeout');
+  await device.runRoborockCleaning('app_start', []);
+  assert.equal(device.getAvailable(), true);
+  assert.equal(device.miio, connection);
+  assert.equal(connection.closed, undefined);
+  assert.deepEqual(requests, ['get_status', 'get_status', 'app_start']);
 });
 
 test('ordinary Roborock reconnect retires a library poll even when its request has not finished', async (t) => {
@@ -313,7 +357,6 @@ test('only a shared S7 Max Ultra client stops the library poll after initializat
     const { device } = createVacuum(null);
     delete device.createDevice;
     device.getSetting = () => '';
-    device.getStoreValue = () => model;
     device.pollDevice = () => {};
     device.startCapabilityListeners = () => {};
     await device.createDevice();
@@ -451,7 +494,7 @@ test('shared Wi-Fi backoff firing during Flow recovery accepts the validated cli
   delete device.createDevice;
   device.getStoreValue = () => original.miioModel;
   device.pollDevice = async () => { device.pollingInterval = {}; };
-  const sharedSetup = t.mock.method(require('miio'), 'device', async () => { throw new Error('offline'); });
+  const sharedSetup = t.mock.method(device, 'openMiioConnection', async () => { throw new Error('offline'); });
   await device.createDevice();
   assert.equal(timeouts[0].delay, 10000);
 
