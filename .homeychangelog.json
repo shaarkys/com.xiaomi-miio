@@ -730,5 +730,8 @@
   },
   "3.5.64": {
     "en": "Updated the Roborock S7 Max Ultra to use a fresh UDP socket per request and renew the miIO handshake only when needed."
+  },
+  "3.5.65": {
+    "en": "Added Roborock diagnostics that show whether a fresh miIO handshake restores status polling after a timeout."
   }
 }
