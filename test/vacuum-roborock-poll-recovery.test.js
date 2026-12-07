@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const test = require('node:test');
 const Module = require('node:module');
 const { EventEmitter } = require('node:events');
+const { hasValidRoborockStatus } = require('../lib/isolated-roborock');
 
 let openRecoveryConnection;
 class PerCommandRoborock extends EventEmitter {}
@@ -13,6 +14,7 @@ Module._load = function loadWithHomeyStub(request, parent, isMain) {
   if (request === './lib/MiHub') return class MiHub {};
   if (request === '../../lib/isolated-roborock') {
     return {
+      hasValidRoborockStatus,
       openRoborockConnection: (options) => openRecoveryConnection(options),
       openPerCommandRoborockConnection: (options) => openRecoveryConnection(options),
       PerCommandRoborock

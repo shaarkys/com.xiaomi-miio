@@ -152,8 +152,11 @@ test('per-command Roborock keeps its clock and IDs across sockets and never repl
     return socket;
   });
   const requests = [];
+  const reports = [];
   const status = [{ state: 8, battery: 77 }];
   let dropStatus = false;
+  let dropHelloAfterStatusFailure = false;
+  let dropHello = false;
   server.on('message', (message, peer) => {
     if (message.length === 32) {
       const reply = Buffer.alloc(32, 0xff);
@@ -161,6 +164,7 @@ test('per-command Roborock keeps its clock and IDs across sockets and never repl
       reply.writeUInt32BE(1234, 8);
       reply.writeUInt32BE(100, 12);
       requests.push({ method: 'hello', port: peer.port });
+      if (dropHello) return;
       server.send(reply, peer.port, peer.address);
       return;
     }
@@ -170,6 +174,7 @@ test('per-command Roborock keeps its clock and IDs across sockets and never repl
     if (request.method === 'app_start') return;
     if (dropStatus) {
       dropStatus = false;
+      if (dropHelloAfterStatusFailure) dropHello = true;
       return;
     }
     server.send(encryptedReply(request, status, token), peer.port, peer.address);
@@ -180,15 +185,22 @@ test('per-command Roborock keeps its clock and IDs across sockets and never repl
     connection = await openPerCommandRoborockConnection({
       address: '127.0.0.1', token: token.toString('hex'), model: 'roborock.vacuum.a65',
       port: server.address().port,
+      report: message => reports.push(message),
     });
     const read = () => connection.call('get_status', [], { retries: 2 });
     assert.deepEqual(await Promise.all([read(), read()]), [status, status]);
     connection.handle.api.lastHandshake -= 120_000;
     assert.deepEqual(await read(), status);
+    assert.ok(!reports.some(line => line.includes('get_status comparison')));
     dropStatus = true;
     assert.deepEqual(await read(), status);
+    assert.match(reports.at(-1), /comparison: first \[session=cached, previous_hello_age_ms=\d+, hello=not_sent, get_status=timeout, elapsed_ms=\d+\]; retry \[session=fresh, hello=passed, get_status=valid_reply, elapsed_ms=\d+\]/);
     await assert.rejects(connection.call('app_start', [], { retries: 2 }), { code: 'timeout' });
     assert.deepEqual(await read(), status);
+    dropStatus = true;
+    dropHelloAfterStatusFailure = true;
+    await assert.rejects(read(), { code: 'timeout' });
+    assert.match(reports.at(-1), /first \[session=cached,.*get_status=timeout,.*\]; retry \[session=fresh, hello=timeout, get_status=not_sent, elapsed_ms=\d+\]/);
     await connection.destroy();
     await assert.rejects(read(), /Vacuum connection was stopped/);
 
@@ -196,9 +208,9 @@ test('per-command Roborock keeps its clock and IDs across sockets and never repl
       'hello', 'get_status', 'get_status',
       'hello', 'get_status',
       'get_status', 'hello', 'get_status',
-      'app_start', 'hello', 'get_status',
+      'app_start', 'hello', 'get_status', 'get_status', 'hello',
     ]);
-    assert.deepEqual(requests.filter(request => request.id).map(request => request.id), [1, 2, 3, 4, 5, 6, 7]);
+    assert.deepEqual(requests.filter(request => request.id).map(request => request.id), [1, 2, 3, 4, 5, 6, 7, 8]);
     assert.equal(socketClosures.length, requests.length);
     await Promise.all(socketClosures);
   } finally {

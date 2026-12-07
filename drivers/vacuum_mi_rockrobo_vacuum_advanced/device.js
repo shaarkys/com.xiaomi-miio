@@ -6,15 +6,13 @@ const Util = require('../../lib/util.js');
 const { models } = require('miio');
 const MiioVacuum = require('miio/lib/devices/vacuum');
 const checkResult = require('miio/lib/checkResult');
-const { openRoborockConnection, openPerCommandRoborockConnection, PerCommandRoborock } = require('../../lib/isolated-roborock');
+const {
+  hasValidRoborockStatus, openRoborockConnection, openPerCommandRoborockConnection, PerCommandRoborock
+} = require('../../lib/isolated-roborock');
 
 const S7_MAX_ULTRA = 'roborock.vacuum.a65';
 const SUPPLEMENTAL_READS = ['get_consumable', 'get_clean_summary', 'get_room_mapping'];
 const S7_SUPPLEMENTAL_INTERVAL_MS = 5 * 60 * 1000;
-
-function hasValidStatus(result) {
-  return Array.isArray(result) && Number.isInteger(result[0]?.state) && Number.isFinite(result[0].battery);
-}
 
 /* basic supported devices */
 // https://home.miot-spec.com/spec/rockrobo.vacuum.v1
@@ -322,7 +320,7 @@ class MiRobotAdvancedDevice extends Device {
     const connection = await this._openPerCommandConnection('setup');
     try {
       const result = await connection.call('get_status', [], { retries: 2 });
-      if (!hasValidStatus(result)) throw new Error('Incomplete vacuum status');
+      if (!hasValidRoborockStatus(result)) throw new Error('Incomplete vacuum status');
       this.log('Roborock per-command UDP client confirmed status during setup');
       return connection;
     } catch (error) {
@@ -453,7 +451,7 @@ class MiRobotAdvancedDevice extends Device {
       const statusStart = Date.now();
       const result = await connection.call('get_status', [], { retries: 1 });
       if (this._wifiStopped || this._creatingDevice || this.miio !== previous) return;
-      if (!hasValidStatus(result)) throw new Error('Incomplete vacuum status');
+      if (!hasValidRoborockStatus(result)) throw new Error('Incomplete vacuum status');
       if (usePerCommand) {
         this.log(`Roborock per-command UDP get_status (${source}): valid reply after ${Date.now() - statusStart}ms`);
       }
@@ -520,8 +518,8 @@ class MiRobotAdvancedDevice extends Device {
         result = recovery.result;
       }
       if (this.miio !== miio) return;
-      if (miio instanceof PerCommandRoborock && !hasValidStatus(result)) throw new Error('Incomplete vacuum status');
-      if (miio.miioModel === S7_MAX_ULTRA && this._lastStatusClient !== miio && hasValidStatus(result)) {
+      if (miio instanceof PerCommandRoborock && !hasValidRoborockStatus(result)) throw new Error('Incomplete vacuum status');
+      if (miio.miioModel === S7_MAX_ULTRA && this._lastStatusClient !== miio && hasValidRoborockStatus(result)) {
         this._lastStatusClient = miio;
         this.log('Roborock poll: first valid status on this client');
       }
