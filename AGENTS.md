@@ -1,9 +1,9 @@
 <!-- homey-template:start -->
-# Project AGENTS.md Guide for OpenAI Codex — Homey Apps
+# Project AGENTS.md Guide for Homey Apps
 
-This file defines mandatory project-specific instructions for OpenAI Codex and other AI agents working on this Homey application.
+These project instructions apply to Homey Apps SDK repositories and to the Homey app directories they govern. Use the applicable repository instructions for other projects, including websites, AWTRIX, and standalone scripts.
 
-Global Codex instructions also apply. Where this file is more specific or stricter for Homey application development, this file takes precedence for this repository.
+Codex and Claude Code use the active project policy from `AGENTS.override.md` when nonempty, otherwise from `AGENTS.md`. The project manager supplies the active file when it starts Claude Code. The active client's global instructions also apply. Use the more specific Homey project instructions within their scope. Astra Advisor requirements apply in Codex when Astra Advisor is active.
 
 Always respect current:
 
@@ -25,6 +25,8 @@ Existing application behavior and backwards compatibility must not be silently c
 ---
 
 # Homey Domain Skill
+
+Use the shared `homey-verify` skill, when installed, for local verification and reporting of Homey app changes.
 
 If the `$homey-app` skill is installed and available, it may be used as supplementary Homey domain guidance.
 
@@ -68,11 +70,13 @@ Preferred invocation:
 Use $astra-advisor:orchestration to plan, build, verify, and review this Homey change.
 ```
 
-The primary orchestration session must be GPT-6 Astra at the effort selected by the user.
+The primary orchestration session must be GPT-6.3 Astra at the effort selected by the user.
 
-Do not use GPT-5.6 Sol, Terra, or Luna as the primary Astra Advisor session.
+Check that the current Codex host offers `gpt-6.3-astra` and the required tools. In the CLI, use `/model` or `codex debug models`. The catalog, configured default and CLI version do not identify the model running the current session.
 
-The skill cannot change the parent model or effort. If runtime metadata exposes them, report observed values. If the parent is not `gpt-6-astra`, report the prerequisite mismatch rather than claiming Astra orchestration.
+Do not use GPT-6.2 Sol, GPT-6.1 Terra, or GPT-6 Luna as the primary Astra Advisor session.
+
+The skill cannot change the parent model or effort. If runtime metadata exposes them, report observed values. If the parent is not `gpt-6.3-astra`, report the prerequisite mismatch rather than claiming Astra orchestration.
 
 Astra Advisor uses dynamic native subagents rather than the old fixed Sol Advisor role TOMLs.
 
@@ -119,7 +123,7 @@ Astra Advisor is normally unnecessary for:
 
 # Homey Astra Routing
 
-Before the first implementation or delegation task call, emit:
+When Astra Advisor is active in Codex, emit this declaration before the first implementation or delegation task call:
 
 ```text
 ASTRA ROUTE
@@ -134,13 +138,15 @@ Choose delegation only when bounded independent work materially improves deliver
 
 When the current Codex host exposes `collaboration.spawn_agent`, select a supported model and effort from live tool metadata and use `fork_turns: none`.
 
-The currently documented Astra Advisor capability snapshot recognizes:
+The current OpenAI model-family baseline (2026-12-12) is:
 
 ```text
-gpt-5.6-sol
-gpt-5.6-terra
-gpt-5.6-luna
+gpt-6.2-sol
+gpt-6.1-terra
+gpt-6-luna
 ```
+
+Treat this list only as current guidance. The live Codex subagent tool schema is authoritative for both model IDs and supported reasoning efforts.
 
 Do not encode fixed Homey role-to-model mappings.
 
@@ -167,13 +173,17 @@ for Astra Advisor.
 
 Instead:
 
-1. confirm the Astra Advisor plugin is installed/enabled in Codex;
-2. confirm the parent session is GPT-6 Astra when observable;
-3. inspect the live subagent tool schema before delegation;
-4. select only models/efforts that the live host supports;
-5. fail a delegation closed if required controls are unavailable.
+1. check that this Codex host offers `gpt-6.3-astra` and supports the required tools;
+2. confirm the Astra Advisor plugin is installed/enabled in Codex;
+3. confirm the installed plugin is GPT-6.3 compatible (native upstream support or the manager-applied compatibility patch);
+4. confirm the parent session is GPT-6.3 Astra when observable;
+5. inspect the live subagent tool schema before delegation;
+6. select only models/efforts that the live host supports;
+7. fail a delegation closed if required controls are unavailable.
 
 After installing or updating the Astra Advisor plugin, start a new Codex task or IDE chat.
+
+The manager recognizes `GPT-6.3 PATCHED` and `GPT-6.3 NATIVE`. If the plugin is disabled, outdated, incomplete or unverified, continue ordinary Codex work without claiming Astra orchestration. The upstream version alone cannot establish compatibility.
 
 In Abacus AI or another non-Codex host, continue to apply these Homey repository rules, but do not emulate Astra Advisor or fabricate Codex-only subagent controls.
 
@@ -489,7 +499,7 @@ Prefer stable immutable identifiers such as:
 
 Do not use a changeable IP address as the sole durable device identity when a stable identifier exists.
 
-Any migration affecting device identity is high risk and normally warrants `audit` or `full`.
+Any migration affecting device identity is high risk. Under Astra Advisor it normally warrants stronger parent reasoning, explicit compatibility verification, and the required fresh review for substantial implementation; delegate only bounded independent work when that materially improves delivery.
 
 ---
 
@@ -635,7 +645,9 @@ Failure logs must preserve the safe underlying persistence, API, or capability e
 
 # Testing Allowed Without Additional Authorization
 
-Codex may run safe local verification such as:
+Keep development instructions and agent settings outside the Homey package. Exclude `AGENTS.md`, `AGENTS.override.md`, `CLAUDE.md`, `CLAUDE.local.md`, `.claude/`, and `.mcp.json` through `.homeyignore`, and check the package file list when changing these rules.
+
+Coding agents may run safe local verification such as:
 
 ```text
 node --check <modified-js-file>

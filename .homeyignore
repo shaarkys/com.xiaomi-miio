@@ -8,3 +8,10 @@ AGENTS.md
 .ignore
 TESTS/
 tests/
+
+.trail/
+AGENTS.override.md
+CLAUDE.md
+CLAUDE.local.md
+.claude/
+.mcp.json

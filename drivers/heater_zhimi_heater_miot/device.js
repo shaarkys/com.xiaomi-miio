@@ -9,13 +9,17 @@ const Util = require('../../lib/util.js');
 // https://home.miot-spec.com/spec/zhimi.heater.za2
 // https://home.miot-spec.com/spec/leshow.heater.bs1s
 // https://home.miot-spec.com/spec/zhimi.heater.nb1
+// https://home.miot-spec.com/spec/zhimi.heater.zb1
 // https://home.miot-spec.com/spec/zhimi.heater.zb1a
+
+const zb1TargetRange = { min: 16, max: 28, step: 1 };
 
 const mapping = {
   "zhimi.heater.mc2": "properties_mc2",
   "zhimi.heater.za2": "properties_za2",
 	"leshow.heater.bs1s": "properties_bs1s",
 	"zhimi.heater.nb1": "properties_nb1",
+  "zhimi.heater.zb1": "properties_zb1a",
   "zhimi.heater.zb1a": "properties_zb1a",
   "zhimi.heater.*": "properties_mc2"
 };
@@ -100,6 +104,7 @@ const properties = {
       { did: "target_temperature", siid: 2, piid: 6 }, // heater_zhimi_heater_target_temperature
       { did: "buzzer", siid: 3, piid: 1 }, // settings.buzzer
       { did: "temperature", siid: 5, piid: 8 }, // measure_temperature
+      { did: "humidity", siid: 5, piid: 7 }, // measure_humidity
       { did: "light", siid: 6, piid: 1 }, // settings.led
       { did: "child_lock", siid: 7, piid: 1 }, // settings.childLock
     ],
@@ -182,17 +187,36 @@ class ZhimiHeaterMiotDevice extends Device {
     try {
       if (!this.util) this.util = new Util({homey: this.homey});
       
+      const model = this.getStoreValue('model');
+      this.deviceProperties = properties[mapping[model]] || properties[mapping['zhimi.heater.*']];
+
       // GENERIC DEVICE INIT ACTIONS
       this.bootSequence();
 
       // ADD DEVICES DEPENDANT CAPABILITIES
-      if (this.getStoreValue('model') === 'zhimi.heater.za2') {
-        if (!this.hasCapability('measure_humidity')) {
-          this.addCapability('measure_humidity');
+      if (this.deviceProperties.get_properties.some(property => property.did === 'humidity') && !this.hasCapability('measure_humidity')) {
+        try {
+          this.log('Adding measure_humidity for', model);
+          await this.addCapability('measure_humidity');
+          this.log('Added measure_humidity for', model);
+        } catch (error) {
+          this.error('Failed to add measure_humidity for', model, error);
         }
       }
 
-      if (this.getStoreValue('model') === 'zhimi.heater.nb1') {
+      const targetId = 'heater_zhimi_heater_target_temperature';
+      if (model === 'zhimi.heater.zb1' && this.hasCapability(targetId)) {
+        try {
+          const current = this.getCapabilityOptions(targetId);
+          if (Object.entries(zb1TargetRange).some(([key, value]) => current?.[key] !== value)) {
+            await this.setCapabilityOptions(targetId, { ...current, ...zb1TargetRange });
+          }
+        } catch (error) {
+          this.error('Failed to configure target temperature range for', model, error);
+        }
+      }
+
+      if (model === 'zhimi.heater.nb1') {
         if (!this.hasCapability('heater_zhimi_heatlevel')) {
           this.addCapability('heater_zhimi_heatlevel');
         }
@@ -200,9 +224,6 @@ class ZhimiHeaterMiotDevice extends Device {
           this.addCapability('heater_zhimi_oscillation');
         }
       }
-
-      // DEVICE VARIABLES
-      this.deviceProperties = properties[mapping[this.getStoreValue('model')]] !== undefined ? properties[mapping[this.getStoreValue('model')]] : properties[mapping['zhimi.heater.*']];
 
       // LISTENERS FOR UPDATING CAPABILITIES
       this.registerCapabilityListener('onoff', async ( value ) => {
@@ -220,10 +241,15 @@ class ZhimiHeaterMiotDevice extends Device {
         }
       });
 
-      this.registerCapabilityListener('heater_zhimi_heater_target_temperature', async ( value ) => {
+      this.registerCapabilityListener(targetId, async ( value ) => {
+        const target = Number(value);
+        // The shared Flow card also offers 29 and 30 °C for other heaters.
+        if (model === 'zhimi.heater.zb1' && (!Number.isInteger(target) || target < zb1TargetRange.min || target > zb1TargetRange.max)) {
+          throw new RangeError('Smartmi 1S target temperature must be a whole number from 16 to 28 °C.');
+        }
         try {
           if (this.miio) {
-            return await this.callHeater("set_properties", [{ did: "target_temperature", siid: this.deviceProperties.set_properties.target_temperature.siid, piid: this.deviceProperties.set_properties.target_temperature.piid, value: Number(value) }]);
+            return await this.callHeater("set_properties", [{ did: "target_temperature", siid: this.deviceProperties.set_properties.target_temperature.siid, piid: this.deviceProperties.set_properties.target_temperature.piid, value: target }]);
           } else {
             this.setUnavailable(this.homey.__('unreachable')).catch(error => { this.error(error) });
             this.createDevice();
@@ -322,8 +348,11 @@ class ZhimiHeaterMiotDevice extends Device {
         await this.updateCapabilityValue("measure_temperature", measure_temperature.value);
       
         if (this.hasCapability('measure_humidity')) {
-          const measure_humidity = result.find(obj => obj.did === 'humidity');
-          await this.updateCapabilityValue("measure_humidity", measure_humidity.value);
+          const humidity = result.find(obj => obj.did === 'humidity');
+          if (humidity && (humidity.code === undefined || humidity.code === 0)
+              && Number.isFinite(humidity.value) && humidity.value >= 0 && humidity.value <= 100) {
+            await this.updateCapabilityValue("measure_humidity", humidity.value);
+          }
         }
 
         if (this.hasCapability('heater_zhimi_heatlevel')) {

@@ -20,7 +20,7 @@ const values = {
 const timeout = () => Object.assign(new Error('Call to device timed out'), { code: 'timeout' });
 const response = (params) => params.map(property => ({ ...property, code: 0, value: values[property.did] }));
 
-async function makeHeater(handler = (method, params) => response(params), model = 'zhimi.heater.nb1') {
+async function makeHeater(handler = (method, params) => response(params), model = 'zhimi.heater.nb1', overrides = {}, expectedErrors = 0) {
   const device = Object.create(Heater.prototype);
   Object.assign(device, { calls: [], values: {}, settings: {}, listeners: {}, errors: [], logs: [], timers: [], available: false });
   device.homey = {
@@ -29,8 +29,13 @@ async function makeHeater(handler = (method, params) => response(params), model 
   };
   device.bootSequence = () => {};
   device.getStoreValue = () => model;
+  device.added = [];
+  device.addCapability = async id => { device.added.push(id); };
+  device.options = {};
+  device.getCapabilityOptions = id => device.options[id];
+  device.setCapabilityOptions = async (id, options) => { device.options[id] = options; };
   device.hasCapability = id => {
-    if (id === 'measure_humidity') return model === 'zhimi.heater.za2';
+    if (id === 'measure_humidity') return model === 'zhimi.heater.za2' || device.added.includes(id);
     if (id === 'heater_zhimi_heatlevel' || id === 'heater_zhimi_oscillation') return model === 'zhimi.heater.nb1';
     return true;
   };
@@ -49,8 +54,9 @@ async function makeHeater(handler = (method, params) => response(params), model 
     },
     destroy() {}
   };
+  Object.assign(device, overrides);
   await device.onInit();
-  assert.deepEqual(device.errors, []);
+  assert.equal(device.errors.length, expectedErrors, device.errors.join('\n'));
   return device;
 }
 
@@ -269,6 +275,75 @@ test('queued nb1 commands are cancelled after deletion or connection replacement
     await cancelled;
     assert.equal(device.calls.length, 1);
   }
+});
+
+test('Smartmi 1S models read the correct properties, add humidity once and write power and target', async () => {
+  for (const model of ['zhimi.heater.zb1', 'zhimi.heater.zb1a']) {
+    const device = await makeHeater((method, params) => response(params).map(entry =>
+      entry.did === 'target_temperature' ? { ...entry, value: 23 } : entry), model);
+    await device.onInit();
+    assert.deepEqual(device.added, ['measure_humidity']);
+    await device.retrieveDeviceData();
+    const [poll] = device.calls;
+    assert.equal(poll.method, 'get_properties');
+    assert.deepEqual(Object.fromEntries(poll.params.map(p => [p.did, [p.siid, p.piid]])), {
+      power: [2, 2], target_temperature: [2, 6], temperature: [5, 8], humidity: [5, 7],
+      light: [6, 1], buzzer: [3, 1], child_lock: [7, 1]
+    });
+    assert.deepEqual(device.values, {
+      onoff: true, heater_zhimi_heater_target_temperature: 23, measure_temperature: 21.3, measure_humidity: 45
+    });
+    await device.listeners.onoff(false);
+    await device.listeners.heater_zhimi_heater_target_temperature('28');
+    assert.deepEqual(device.calls.slice(1).map(call => [call.method, ...call.params]), [
+      ['set_properties', { did: 'onoff', siid: 2, piid: 2, value: false }],
+      ['set_properties', { did: 'target_temperature', siid: 2, piid: 6, value: 28 }]
+    ]);
+    assert.deepEqual(device.errors, []);
+  }
+});
+
+test('only zb1 restricts the shared temperature control and Flow writes to whole degrees from 16 to 28', async () => {
+  const id = 'heater_zhimi_heater_target_temperature';
+  const device = await makeHeater(undefined, 'zhimi.heater.zb1', { options: { [id]: { decimals: 0 } } });
+  assert.deepEqual(device.options[id], { decimals: 0, min: 16, max: 28, step: 1 });
+  device.setCapabilityOptions = async () => { throw new Error('unexpected repeated update'); };
+  await device.onInit();
+  assert.deepEqual(device.errors, []);
+  await device.listeners[id](16);
+  for (const value of [15, 16.5, 29, 30, NaN]) await assert.rejects(device.listeners[id](value), /16.*28/);
+  assert.equal(device.calls.length, 1);
+  const fallback = await makeHeater(undefined, 'zhimi.heater.unknown');
+  await fallback.listeners[id](30);
+  assert.deepEqual(fallback.options, {});
+  assert.deepEqual(fallback.added, []);
+  assert.deepEqual(fallback.calls[0].params, [{ did: 'target_temperature', siid: 2, piid: 5, value: 30 }]);
+});
+
+test('zb1 missing or invalid humidity does not interrupt normal polling', async () => {
+  for (const reading of [null, { code: -4004, value: 50 }, { value: 101 }, { value: null }, { value: 0 }]) {
+    const device = await makeHeater((method, params) => response(params).flatMap(entry =>
+      entry.did !== 'humidity' ? [entry] : reading ? [{ ...entry, ...reading }] : []), 'zhimi.heater.zb1');
+    await device.retrieveDeviceData();
+    assert.equal(device.values.measure_humidity, reading?.value === 0 ? 0 : undefined);
+    assert.equal(device.values.measure_temperature, 21.3);
+    assert.equal(device.settings.buzzer, true);
+    assert.equal(device.available, true);
+    assert.deepEqual(device.errors, []);
+  }
+});
+
+test('zb1 still initializes controls and polls if optional capability setup fails', async () => {
+  const device = await makeHeater(undefined, 'zhimi.heater.zb1', {
+    addCapability: async () => { throw new Error('humidity unavailable'); },
+    setCapabilityOptions: async () => { throw new Error('options unavailable'); }
+  }, 2);
+  assert.match(device.errors.join(' '), /humidity unavailable/);
+  assert.match(device.errors.join(' '), /options unavailable/);
+  await device.listeners.onoff(true);
+  await device.retrieveDeviceData();
+  assert.equal(device.values.onoff, true);
+  assert.equal(device.values.measure_humidity, undefined);
 });
 
 test('other heater models retain one-attempt calls and existing reply handling', async () => {
