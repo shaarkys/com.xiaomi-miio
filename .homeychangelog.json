@@ -733,5 +733,8 @@
   },
   "3.5.65": {
     "en": "Added Roborock diagnostics that show whether a fresh miIO handshake restores status polling after a timeout."
+  },
+  "3.5.66": {
+    "en": "Added support for the EU Smartmi Smart Convector Heater 1S and humidity readings for both 1S variants."
   }
 }
