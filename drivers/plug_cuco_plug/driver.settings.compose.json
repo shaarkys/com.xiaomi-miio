@@ -84,6 +84,39 @@
       {
         "id": "polling",
         "$extends": "polling"
+      },
+      {
+        "id": "integratedEnergy",
+        "type": "checkbox",
+        "value": false,
+        "label": {
+          "en": "Estimate kWh (Smart Plug 2 EU)",
+          "nl": "Schat kWh (Smart Plug 2 EU)",
+          "da": "Anslå kWh (Smart Plug 2 EU)",
+          "de": "kWh schätzen (Smart Plug 2 EU)",
+          "es": "Estimar kWh (Smart Plug 2 EU)",
+          "fr": "Estimer les kWh (Smart Plug 2 EU)",
+          "it": "Stima kWh (Smart Plug 2 EU)",
+          "no": "Beregn kWh (Smart Plug 2 EU)",
+          "sv": "Uppskatta kWh (Smart Plug 2 EU)",
+          "pl": "Szacuj kWh (Smart Plug 2 EU)",
+          "ru": "Оценка кВт·ч (Smart Plug 2 EU)",
+          "ko": "전력량 추정 (Smart Plug 2 EU)"
+        },
+        "hint": {
+          "en": "Starts from the current meter reading. Turning this off pauses the estimate without restoring the plug’s counter. Short loads may be missed.",
+          "nl": "Begint bij de huidige meterstand. Uitschakelen pauzeert de schatting zonder de teller van de stekker weer te gebruiken. Kort verbruik kan ontbreken.",
+          "da": "Starter fra den aktuelle målerstand. Slår du funktionen fra, sættes beregningen på pause uden at genaktivere stikkets tæller. Kortvarigt forbrug kan gå tabt.",
+          "de": "Beginnt beim aktuellen Zählerstand. Ausschalten pausiert die Schätzung, ohne den Zähler der Steckdose wieder zu verwenden. Kurze Lasten können fehlen.",
+          "es": "Parte de la lectura actual. Al desactivar la opción se pausa la estimación sin volver al contador del enchufe. Puede omitir consumos breves.",
+          "fr": "Part du relevé actuel. Désactiver cette option suspend l’estimation sans rétablir le compteur de la prise. Les consommations brèves peuvent passer inaperçues.",
+          "it": "Parte dalla lettura attuale. Disattivando questa opzione si sospende la stima senza tornare al contatore della presa. I consumi brevi possono sfuggire.",
+          "no": "Starter fra gjeldende målerstand. Slår du av funksjonen, settes beregningen på pause uten å ta i bruk pluggens måler igjen. Kortvarig forbruk kan bli utelatt.",
+          "sv": "Utgår från aktuellt mätarvärde. Om du stänger av funktionen pausas beräkningen utan att uttagets mätare används igen. Kortvarig förbrukning kan missas.",
+          "pl": "Obliczenia zaczynają się od bieżącego odczytu. Wyłączenie wstrzymuje szacowanie bez powrotu do licznika gniazdka. Krótki pobór mocy może zostać pominięty.",
+          "ru": "Расчёт начинается с текущего показания. Отключение приостанавливает расчёт без возврата к счётчику розетки. Кратковременные нагрузки могут не учитываться.",
+          "ko": "현재 계량값부터 시작합니다. 이 기능을 끄면 추정이 일시 중지되며 플러그 자체 계량값으로 돌아가지 않습니다. 짧은 전력 사용은 누락될 수 있습니다."
+        }
       }
     ]
   }
