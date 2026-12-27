@@ -1,0 +1,18 @@
+{
+  "type": "number",
+  "title": {
+    "en": "Filter life",
+    "nl": "Filter over"
+  },
+  "getable": true,
+  "setable": false,
+  "units": {
+    "en": "%",
+    "nl": "%"
+  },
+  "decimals": 0,
+  "min": 0,
+  "max": 100,
+  "uiComponent": "sensor",
+  "icon": "/assets/icons/vacuum_hepa_filter.svg"
+}

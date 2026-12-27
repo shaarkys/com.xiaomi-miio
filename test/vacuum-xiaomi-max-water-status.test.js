@@ -59,7 +59,7 @@ function createDevice(model = 'xiaomi.vacuum.d109gl') {
         assert.equal(errors.length, expectedErrorCount);
         if (mop instanceof Error) assert.match(errors.at(-1)[0], /Optional mop life read failed/);
     };
-    return { capabilities, settings, events, poll };
+    return { capabilities, settings, events, poll, device };
 }
 
 test('replays Living Room refill: paused, washing, then cleaning with retained 210030', async () => {
@@ -196,4 +196,36 @@ test('Robot Vacuum 5 Pro ignores detergent reminder for water alarm and publishe
     await poll({ fault: 210030, detergent: true, mop: { code: 0, value: 101 } });
     assert.equal(capabilities.alarm_water_shortage, true, 'a water fault must still raise the alarm');
     assert.equal(capabilities.vacuum_xiaomi_mop_life_level, 83, 'out-of-range percentages must be ignored');
+});
+
+test('H40 status keeps its raw value for existing Flows on every Homey language', async () => {
+    const { capabilities, settings, events, poll, device } = createDevice('xiaomi.vacuum.ov51gl');
+    device.homey.__ = (key) => `translated ${key}`;
+    await poll({ status: 2, fault: 100010 });
+    assert.equal(capabilities.vacuum_xiaomi_status, 'Everything-is-ok');
+    assert.equal(capabilities.vacuum_xiaomi_base_station_status, 'Idle');
+    await poll({ status: 2, fault: 100008 });
+    assert.equal(capabilities.vacuum_xiaomi_status, 'OK / Busy');
+    assert.equal(settings.error, 'OK / Busy');
+    assert.ok(events.some(({ id, tokens }) => id === 'statusVacuum' && tokens.status === 'OK / Busy'));
+});
+
+test('H40 publishes faults before optional maintenance reads and nothing after the connection changes', async () => {
+    const { capabilities, events, device } = createDevice('xiaomi.vacuum.ov51gl');
+    let optionalReads = 0;
+    device.callVacuumGetProperties = async (requested) => {
+        if (requested !== device.deviceProperties.get_properties) {
+            optionalReads++;
+            assert.equal(capabilities.vacuum_xiaomi_status, 'Left-wheel-error');
+            assert.equal(events.filter(({ id }) => id === 'statusVacuum').length, 1);
+            device.miio = { call: async () => [] };
+            Object.keys(capabilities).forEach((id) => delete capabilities[id]);
+            return requested.map((entry) => ({ ...entry, code: 0, value: 0 }));
+        }
+        return [{ siid: 2, piid: 2, code: 0, value: 2 }, { siid: 2, piid: 3, code: 0, value: 1 }];
+    };
+    await device.retrieveDeviceData();
+    assert.equal(optionalReads, 1);
+    assert.deepEqual(capabilities, {});
+    assert.equal(events.filter(({ id }) => id === 'statusVacuum').length, 1);
 });

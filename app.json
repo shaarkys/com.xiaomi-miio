@@ -3639,6 +3639,286 @@
         "platforms": [
           "local"
         ]
+      },
+      {
+        "id": "h40_main_brush_warning_on",
+        "title": {
+          "en": "Main brush warning turned on",
+          "nl": "Hoofdborstel waarschuwing gaat aan"
+        },
+        "tokens": [
+          {
+            "name": "remaining_percent",
+            "type": "number",
+            "title": {
+              "en": "Remaining lifespan (%)",
+              "nl": "Resterende levensduur (%)"
+            },
+            "example": 0
+          }
+        ],
+        "platforms": [
+          "local"
+        ],
+        "args": [
+          {
+            "type": "device",
+            "name": "device",
+            "filter": "driver_id=vacuum_xiaomi_vacuum_max&capabilities=measure_vacuum_main_brush_life,alarm_main_brush_work_time"
+          }
+        ]
+      },
+      {
+        "id": "h40_main_brush_warning_off",
+        "title": {
+          "en": "Main brush warning turned off",
+          "nl": "Hoofdborstel waarschuwing gaat uit"
+        },
+        "tokens": [
+          {
+            "name": "remaining_percent",
+            "type": "number",
+            "title": {
+              "en": "Remaining lifespan (%)",
+              "nl": "Resterende levensduur (%)"
+            },
+            "example": 100
+          }
+        ],
+        "platforms": [
+          "local"
+        ],
+        "args": [
+          {
+            "type": "device",
+            "name": "device",
+            "filter": "driver_id=vacuum_xiaomi_vacuum_max&capabilities=measure_vacuum_main_brush_life,alarm_main_brush_work_time"
+          }
+        ]
+      },
+      {
+        "id": "h40_side_brush_warning_on",
+        "title": {
+          "en": "Side brush warning turned on",
+          "nl": "Zijborstel waarschuwing gaat aan"
+        },
+        "tokens": [
+          {
+            "name": "remaining_percent",
+            "type": "number",
+            "title": {
+              "en": "Remaining lifespan (%)",
+              "nl": "Resterende levensduur (%)"
+            },
+            "example": 0
+          }
+        ],
+        "platforms": [
+          "local"
+        ],
+        "args": [
+          {
+            "type": "device",
+            "name": "device",
+            "filter": "driver_id=vacuum_xiaomi_vacuum_max&capabilities=measure_vacuum_side_brush_life,alarm_side_brush_work_time"
+          }
+        ]
+      },
+      {
+        "id": "h40_side_brush_warning_off",
+        "title": {
+          "en": "Side brush warning turned off",
+          "nl": "Zijborstel waarschuwing gaat uit"
+        },
+        "tokens": [
+          {
+            "name": "remaining_percent",
+            "type": "number",
+            "title": {
+              "en": "Remaining lifespan (%)",
+              "nl": "Resterende levensduur (%)"
+            },
+            "example": 100
+          }
+        ],
+        "platforms": [
+          "local"
+        ],
+        "args": [
+          {
+            "type": "device",
+            "name": "device",
+            "filter": "driver_id=vacuum_xiaomi_vacuum_max&capabilities=measure_vacuum_side_brush_life,alarm_side_brush_work_time"
+          }
+        ]
+      },
+      {
+        "id": "h40_filter_warning_on",
+        "title": {
+          "en": "Filter warning turned on",
+          "nl": "Filter waarschuwing gaat aan"
+        },
+        "tokens": [
+          {
+            "name": "remaining_percent",
+            "type": "number",
+            "title": {
+              "en": "Remaining lifespan (%)",
+              "nl": "Resterende levensduur (%)"
+            },
+            "example": 0
+          }
+        ],
+        "platforms": [
+          "local"
+        ],
+        "args": [
+          {
+            "type": "device",
+            "name": "device",
+            "filter": "driver_id=vacuum_xiaomi_vacuum_max&capabilities=measure_vacuum_filter_life,alarm_filter_work_time"
+          }
+        ]
+      },
+      {
+        "id": "h40_filter_warning_off",
+        "title": {
+          "en": "Filter warning turned off",
+          "nl": "Filter waarschuwing gaat uit"
+        },
+        "tokens": [
+          {
+            "name": "remaining_percent",
+            "type": "number",
+            "title": {
+              "en": "Remaining lifespan (%)",
+              "nl": "Resterende levensduur (%)"
+            },
+            "example": 100
+          }
+        ],
+        "platforms": [
+          "local"
+        ],
+        "args": [
+          {
+            "type": "device",
+            "name": "device",
+            "filter": "driver_id=vacuum_xiaomi_vacuum_max&capabilities=measure_vacuum_filter_life,alarm_filter_work_time"
+          }
+        ]
+      },
+      {
+        "id": "h40_dust_bag_warning_on",
+        "title": {
+          "en": "Dust bag warning turned on",
+          "nl": "Stofzak waarschuwing gaat aan"
+        },
+        "tokens": [
+          {
+            "name": "remaining_percent",
+            "type": "number",
+            "title": {
+              "en": "Remaining lifespan (%)",
+              "nl": "Resterende levensduur (%)"
+            },
+            "example": 0
+          }
+        ],
+        "platforms": [
+          "local"
+        ],
+        "args": [
+          {
+            "type": "device",
+            "name": "device",
+            "filter": "driver_id=vacuum_xiaomi_vacuum_max&capabilities=vacuum_xiaomi_dust_bag_left_level,alarm_vacuum_dust_bag"
+          }
+        ]
+      },
+      {
+        "id": "h40_dust_bag_warning_off",
+        "title": {
+          "en": "Dust bag warning turned off",
+          "nl": "Stofzak waarschuwing gaat uit"
+        },
+        "tokens": [
+          {
+            "name": "remaining_percent",
+            "type": "number",
+            "title": {
+              "en": "Remaining lifespan (%)",
+              "nl": "Resterende levensduur (%)"
+            },
+            "example": 100
+          }
+        ],
+        "platforms": [
+          "local"
+        ],
+        "args": [
+          {
+            "type": "device",
+            "name": "device",
+            "filter": "driver_id=vacuum_xiaomi_vacuum_max&capabilities=vacuum_xiaomi_dust_bag_left_level,alarm_vacuum_dust_bag"
+          }
+        ]
+      },
+      {
+        "id": "h40_mop_warning_on",
+        "title": {
+          "en": "Mop warning turned on",
+          "nl": "Dweil waarschuwing gaat aan"
+        },
+        "tokens": [
+          {
+            "name": "remaining_percent",
+            "type": "number",
+            "title": {
+              "en": "Remaining lifespan (%)",
+              "nl": "Resterende levensduur (%)"
+            },
+            "example": 0
+          }
+        ],
+        "platforms": [
+          "local"
+        ],
+        "args": [
+          {
+            "type": "device",
+            "name": "device",
+            "filter": "driver_id=vacuum_xiaomi_vacuum_max&capabilities=vacuum_xiaomi_mop_life_level,alarm_vacuum_mop"
+          }
+        ]
+      },
+      {
+        "id": "h40_mop_warning_off",
+        "title": {
+          "en": "Mop warning turned off",
+          "nl": "Dweil waarschuwing gaat uit"
+        },
+        "tokens": [
+          {
+            "name": "remaining_percent",
+            "type": "number",
+            "title": {
+              "en": "Remaining lifespan (%)",
+              "nl": "Resterende levensduur (%)"
+            },
+            "example": 100
+          }
+        ],
+        "platforms": [
+          "local"
+        ],
+        "args": [
+          {
+            "type": "device",
+            "name": "device",
+            "filter": "driver_id=vacuum_xiaomi_vacuum_max&capabilities=vacuum_xiaomi_mop_life_level,alarm_vacuum_mop"
+          }
+        ]
       }
     ],
     "conditions": [
@@ -32750,7 +33030,17 @@
         "alarm_filter_work_time",
         "vacuum_xiaomi_mop_life_level",
         "vacuum_xiaomi_dust_bag_left_level",
-        "alarm_water_shortage"
+        "alarm_water_shortage",
+        "measure_vacuum_main_brush_life",
+        "measure_vacuum_side_brush_life",
+        "measure_vacuum_filter_life",
+        "measure_vacuum_main_brush_hours",
+        "measure_vacuum_side_brush_hours",
+        "measure_vacuum_filter_hours",
+        "measure_vacuum_dust_bag_hours",
+        "measure_vacuum_mop_hours",
+        "alarm_vacuum_dust_bag",
+        "alarm_vacuum_mop"
       ],
       "energy": {
         "batteries": [
@@ -36270,6 +36560,28 @@
       "setable": false,
       "icon": "/assets/icons/vacuum_side_brush.svg"
     },
+    "alarm_vacuum_dust_bag": {
+      "type": "boolean",
+      "title": {
+        "en": "Dust bag warning",
+        "nl": "Stofzak waarschuwing"
+      },
+      "getable": true,
+      "setable": false,
+      "uiComponent": "sensor",
+      "icon": "/assets/icons/vacuum_dust_bag.svg"
+    },
+    "alarm_vacuum_mop": {
+      "type": "boolean",
+      "title": {
+        "en": "Mop warning",
+        "nl": "Dweil waarschuwing"
+      },
+      "getable": true,
+      "setable": false,
+      "uiComponent": "sensor",
+      "icon": "/assets/icons/vacuum-mop.svg"
+    },
     "alarm_washer_detergent_low": {
       "type": "boolean",
       "title": {
@@ -38632,6 +38944,145 @@
       "decimals": 3,
       "insights": true
     },
+    "measure_vacuum_dust_bag_hours": {
+      "type": "number",
+      "title": {
+        "en": "Dust bag hours",
+        "nl": "Stofzak uren"
+      },
+      "getable": true,
+      "setable": false,
+      "units": {
+        "en": "h",
+        "nl": "u"
+      },
+      "decimals": 0,
+      "min": 0,
+      "uiComponent": "sensor",
+      "icon": "/assets/icons/vacuum_dust_bag.svg"
+    },
+    "measure_vacuum_filter_hours": {
+      "type": "number",
+      "title": {
+        "en": "Filter hours",
+        "nl": "Filter uren"
+      },
+      "getable": true,
+      "setable": false,
+      "units": {
+        "en": "h",
+        "nl": "u"
+      },
+      "decimals": 0,
+      "min": 0,
+      "uiComponent": "sensor",
+      "icon": "/assets/icons/vacuum_hepa_filter.svg"
+    },
+    "measure_vacuum_filter_life": {
+      "type": "number",
+      "title": {
+        "en": "Filter life",
+        "nl": "Filter over"
+      },
+      "getable": true,
+      "setable": false,
+      "units": {
+        "en": "%",
+        "nl": "%"
+      },
+      "decimals": 0,
+      "min": 0,
+      "max": 100,
+      "uiComponent": "sensor",
+      "icon": "/assets/icons/vacuum_hepa_filter.svg"
+    },
+    "measure_vacuum_main_brush_hours": {
+      "type": "number",
+      "title": {
+        "en": "Main brush hours",
+        "nl": "Hoofdborstel uren"
+      },
+      "getable": true,
+      "setable": false,
+      "units": {
+        "en": "h",
+        "nl": "u"
+      },
+      "decimals": 0,
+      "min": 0,
+      "uiComponent": "sensor",
+      "icon": "/assets/icons/vacuum_main_brush.svg"
+    },
+    "measure_vacuum_main_brush_life": {
+      "type": "number",
+      "title": {
+        "en": "Main brush life",
+        "nl": "Hoofdborstel over"
+      },
+      "getable": true,
+      "setable": false,
+      "units": {
+        "en": "%",
+        "nl": "%"
+      },
+      "decimals": 0,
+      "min": 0,
+      "max": 100,
+      "uiComponent": "sensor",
+      "icon": "/assets/icons/vacuum_main_brush.svg"
+    },
+    "measure_vacuum_mop_hours": {
+      "type": "number",
+      "title": {
+        "en": "Mop hours",
+        "nl": "Dweil uren"
+      },
+      "getable": true,
+      "setable": false,
+      "units": {
+        "en": "h",
+        "nl": "u"
+      },
+      "decimals": 0,
+      "min": 0,
+      "uiComponent": "sensor",
+      "icon": "/assets/icons/vacuum-mop.svg"
+    },
+    "measure_vacuum_side_brush_hours": {
+      "type": "number",
+      "title": {
+        "en": "Side brush hours",
+        "nl": "Zijborstel uren"
+      },
+      "getable": true,
+      "setable": false,
+      "units": {
+        "en": "h",
+        "nl": "u"
+      },
+      "decimals": 0,
+      "min": 0,
+      "uiComponent": "sensor",
+      "icon": "/assets/icons/vacuum_side_brush.svg"
+    },
+    "measure_vacuum_side_brush_life": {
+      "type": "number",
+      "title": {
+        "en": "Side brush life",
+        "nl": "Zijborstel over"
+      },
+      "getable": true,
+      "setable": false,
+      "units": {
+        "en": "%",
+        "nl": "%"
+      },
+      "decimals": 0,
+      "min": 0,
+      "max": 100,
+      "uiComponent": "sensor",
+      "icon": "/assets/icons/vacuum_side_brush.svg"
+    },
     "measure_washer_left_time": {
       "type": "number",
       "title": {
@@ -40221,7 +40672,8 @@
     "vacuum_xiaomi_base_station_status": {
       "type": "string",
       "title": {
-        "en": "Base station status"
+        "en": "Base station status",
+        "nl": "Basisstation"
       },
       "getable": true,
       "setable": false,
@@ -40445,7 +40897,7 @@
     "vacuum_xiaomi_dust_bag_left_level": {
       "title": {
         "en": "Dust bag left (%)",
-        "nl": "Stofzak over (%)",
+        "nl": "Stofzak over",
         "da": "Støvsugerpose tilbage (%)",
         "de": "Staubbeutel verbleibend (%)",
         "es": "Bolsa de polvo restante (%)",
@@ -40474,19 +40926,23 @@
         "ru": "%",
         "ko": "%"
       },
-      "uiComponent": "sensor"
+      "uiComponent": "sensor",
+      "icon": "/assets/icons/vacuum_dust_bag.svg"
     },
     "vacuum_xiaomi_mop_life_level": {
       "type": "number",
       "title": {
-        "en": "Mop life remaining"
+        "en": "Mop life remaining",
+        "nl": "Dweil over"
       },
       "getable": true,
       "setable": false,
       "units": {
-        "en": "%"
+        "en": "%",
+        "nl": "%"
       },
-      "uiComponent": "sensor"
+      "uiComponent": "sensor",
+      "icon": "/assets/icons/vacuum-mop.svg"
     },
     "vacuum_xiaomi_mop_mode": {
       "type": "enum",

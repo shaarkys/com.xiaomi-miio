@@ -1,0 +1,17 @@
+{
+  "type": "number",
+  "title": {
+    "en": "Side brush hours",
+    "nl": "Zijborstel uren"
+  },
+  "getable": true,
+  "setable": false,
+  "units": {
+    "en": "h",
+    "nl": "u"
+  },
+  "decimals": 0,
+  "min": 0,
+  "uiComponent": "sensor",
+  "icon": "/assets/icons/vacuum_side_brush.svg"
+}
