@@ -4,6 +4,9 @@ const Homey = require('homey');
 const Device = require('../wifi_device.js');
 const Util = require('../../lib/util.js');
 
+const ENERGY_STORE = 'cucoIntegratedWattMilliseconds';
+const WATT_MS_PER_WH = 3_600_000;
+
 /* supported devices */
 // https://home.miot-spec.com/spec/cuco.plug.v2eur // Xiaomi Smart Plug 2
 
@@ -63,7 +66,14 @@ class CucoPlugDevice extends Device {
   }
 
   async onSettings({ oldSettings, newSettings, changedKeys }) {
+    const changeMeter = changedKeys.includes('integratedEnergy');
+    if (changeMeter && newSettings.integratedEnergy) {
+      if (!this.isEuPlug()) throw new Error('Energy estimation is only available on the Xiaomi Smart Plug 2 EU.');
+      if (!this.hasCapability('meter_power')) throw new Error('Energy estimation requires the energy meter capability.');
+    }
+
     if (changedKeys.includes("address") || changedKeys.includes("token") || changedKeys.includes("polling")) {
+      this.invalidateEnergySample();
       this.refreshDevice();
     }
 
@@ -75,40 +85,141 @@ class CucoPlugDevice extends Device {
       const childlock = await this.miio.call("set_properties", [{ siid: this.deviceProperties.set_properties.child_lock.siid, piid: this.deviceProperties.set_properties.child_lock.piid, value: newSettings.childLock }], { retries: 1 });
     }
 
+    if (changeMeter && this.isEuPlug()) {
+      // Claim the meter before confirming opt-in, even if the plug is offline.
+      await this.queueMeter(async () => {
+        if (this.getStoreValue(ENERGY_STORE) == null) {
+          await this.setStoreValue(ENERGY_STORE, this.energyBaseline());
+        }
+        this.invalidateEnergySample();
+      });
+    }
     return Promise.resolve(true);
   }
 
+  invalidateEnergySample() {
+    this.energySample = null;
+    this.energyRevision = (this.energyRevision || 0) + 1;
+  }
+
+  isEuPlug() {
+    return this.getStoreValue('model') === 'cuco.plug.v2eur';
+  }
+
+  ownsMeter() {
+    return this.isEuPlug() && (this.getSetting('integratedEnergy') === true || this.getStoreValue(ENERGY_STORE) != null);
+  }
+
+  // Drain an outstanding native write before taking ownership, and finish any save before pausing.
+  queueMeter(action) {
+    const next = (this.meterTask || Promise.resolve()).then(action);
+    this.meterTask = next.catch(() => {}); // The caller handles errors. Keep later writes runnable.
+    return next;
+  }
+
+  async updateCapabilityValue(capability, value) {
+    if (capability !== 'meter_power' || !this.isEuPlug()) return super.updateCapabilityValue(capability, value);
+    const connection = this.miio;
+    return this.queueMeter(() => {
+      // Both the native poll and powerConsumedChanged pass through here.
+      if (this.miio === connection && !this._wifiStopped && !this.ownsMeter()) {
+        return super.updateCapabilityValue(capability, value);
+      }
+    });
+  }
+
+  energyBaseline() {
+    const kWh = this.getCapabilityValue('meter_power');
+    return Number.isFinite(kWh) && kWh > 0 ? kWh * 1000 * WATT_MS_PER_WH : 0;
+  }
+
+  async integrateEnergy(watts, at, connection, current) {
+    if (!current() || !this.getSetting('integratedEnergy')) return;
+    const previous = this.energySample;
+    if (previous && at <= previous.at) return;
+    this.energySample = null;
+    const stored = this.getStoreValue(ENERGY_STORE);
+    let total = Math.max(Number.isFinite(stored) ? stored : 0, this.energyBaseline());
+    const maxGap = 2000 * (this.getSetting('polling') || 60);
+    if (watts !== null && previous?.connection === connection && at - previous.at <= maxGap) {
+      total += previous.watts * (at - previous.at);
+    }
+
+    if (total !== stored) await this.setStoreValue(ENERGY_STORE, total);
+    if (!current()) return;
+    if (watts !== null) this.energySample = { watts, at, connection };
+    const kWh = Math.floor(total / WATT_MS_PER_WH) / 1000;
+    if (kWh > (this.getCapabilityValue('meter_power') ?? -1)) {
+      await this.setCapabilityValue('meter_power', kWh);
+    }
+  }
+
   async retrieveDeviceData() {
+    const connection = this.miio;
+    if (!connection || this._wifiStopped || this.pollingConnection === connection) return;
+    this.pollingConnection = connection;
+    const revision = this.energyRevision;
+    const current = () => this.miio === connection && !this._wifiStopped && revision === this.energyRevision;
     try {
-      const result = await this.miio.call("get_properties", this.deviceProperties.get_properties, { retries: 1 });
-      if (!this.getAvailable()) { await this.setAvailable(); }
+      const result = await connection.call("get_properties", this.deviceProperties.get_properties, { retries: 1 });
+      if (!current()) return;
+      if (!Array.isArray(result)) throw new Error('Invalid plug get_properties response');
+      const managed = this.ownsMeter();
+      const estimate = managed && this.getSetting('integratedEnergy') === true;
+      const at = estimate ? performance.now() : null;
+      if (!this.getAvailable()) {
+        this.energySample = null;
+        await this.setAvailable();
+        if (!current()) return;
+      }
 
       /* data */
-      const onoff = result.find(obj => obj.did === 'power');
-      const meter_power = result.find(obj => obj.did === 'meter_power');
-      const measure_power = result.find(obj => obj.did === 'measure_power');
-      const child_lock = result.find(obj => obj.did === 'child_lock');
-      const led = result.find(obj => obj.did === 'light');
+      const read = did => {
+        if (!managed) return result.find(item => item?.did === did);
+        const { siid, piid } = this.deviceProperties.get_properties.find(item => item.did === did);
+        return result.find(item => item?.siid === siid && item.piid === piid && item.code === 0 && item.value != null);
+      };
+      const onoff = read('power');
+      const measure_power = read('measure_power');
+      const child_lock = read('child_lock');
+      const led = read('light');
 
       /* capabilities */
+      if (!onoff) throw new Error('Missing plug power state');
       await this.updateCapabilityValue("onoff", onoff.value);
-      await this.updateCapabilityValue("meter_power", meter_power.value / 1000);
-      await this.updateCapabilityValue("measure_power", measure_power.value);
+      if (!current()) return;
+      if (managed) {
+        const value = measure_power?.value;
+        const watts = Number.isInteger(value) && value >= 0 && value <= 5000 ? value : null;
+        if (watts !== null) await this.updateCapabilityValue("measure_power", watts);
+        if (estimate) {
+          await this.queueMeter(() => this.integrateEnergy(watts, at, connection, current))
+            .catch(error => this.error('Could not save or publish estimated energy', error));
+        }
+      } else {
+        await this.updateCapabilityValue("meter_power", read('meter_power').value / 1000);
+        if (!current()) return;
+        await this.updateCapabilityValue("measure_power", measure_power.value);
+      }
 
       /* settings */
-      await this.updateSettingValue("led", led.value);
-      await this.updateSettingValue("childLock", child_lock.value); 
+      if (current() && led) await this.updateSettingValue("led", led.value);
+      if (current() && child_lock) await this.updateSettingValue("childLock", child_lock.value);
 
     } catch (error) {
+      if (!current()) return;
+      this.energySample = null;
       this.homey.clearInterval(this.pollingInterval);
 
       if (this.getAvailable()) {
         this.setUnavailable(this.homey.__('device.unreachable') + error.message).catch(error => { this.error(error) });
       }
 
-      this.homey.setTimeout(() => { this.createDevice(); }, 60000);
+      this.recreateTimeout = this.homey.setTimeout(() => { this.createDevice(); }, 60000);
 
       this.error(error.message);
+    } finally {
+      if (this.pollingConnection === connection) this.pollingConnection = null;
     }
   }
 
