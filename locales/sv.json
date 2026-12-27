@@ -18,6 +18,12 @@
     "no_gateways": "Inga gateways hittades. \n\n Innan du lägger till enheter, öppna plugin-inställningarna och lägg till din Xiaomi gateway.\n Aqara gateway stöds ännu inte."
   },
   "device": {
+    "invalidSettings": "Kontrollera IP-adressen och ange en token med 32 hexadecimala tecken.",
+    "noHandshake": "Inget svar från dammsugaren. Kontrollera IP-adress, wifi och lokal UDP-åtkomst på port 54321. Det gick inte att testa din token.",
+    "noAuthReply": "Dammsugaren svarade bara på den första förfrågan. Kontrollera aktuell token, IP-adressen och åtkomsten till det lokala nätverket.",
+    "noModel": "Kunde inte identifiera dammsugaren. Kontrollera IP-adressen och testa anslutningen igen.",
+    "wrongModel": "Den här drivrutinen stöder inte modellen. Kontrollera IP-adressen och vald drivrutin.",
+    "noStatus": "Ingen giltig status från dammsugaren. Kontrollera wifi och testa anslutningen under Reparera.",
     "unreachable": "Enheten är oåtkomlig: ",
     "noupdates": "Enheten har ännu inte fått några uppdateringar",
     "restarting": "Gatewayen startar om"

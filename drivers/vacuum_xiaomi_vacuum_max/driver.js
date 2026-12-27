@@ -1,6 +1,7 @@
 'use strict';
 
 const Driver = require('../wifi_driver.js');
+const mapping = require('./models.js');
 
 const BASE_STATION_STATUS_CAPABILITY = 'vacuum_xiaomi_base_station_status';
 const OV21GL_CONSUMABLE_LIFE_CAPABILITIES = Object.freeze([
@@ -18,6 +19,10 @@ const BASE_STATION_STATUS_MODELS = Object.freeze([
 ]);
 
 class XiaomiVacuumMiotDriver extends Driver {
+    acceptsPairingModel(model) {
+        return Object.hasOwn(mapping, model);
+    }
+
     getPairingCapabilities(model) {
         const manifestCapabilities = this.manifest && this.manifest.capabilities;
         if (!Array.isArray(manifestCapabilities)) return undefined;

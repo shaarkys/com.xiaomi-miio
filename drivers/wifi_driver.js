@@ -3,7 +3,7 @@
 const Homey = require('homey');
 const miio = require('miio');
 const Util = require('../lib/util.js');
-const { diagnoseConnection } = require('../lib/connection-diagnostic.js');
+const { diagnoseConnection, connectionIssue } = require('../lib/connection-diagnostic.js');
 
 const PAIR_DIAGNOSTIC_MESSAGE_LIMIT = 240;
 
@@ -86,8 +86,8 @@ function sanitizePairingDiagnosticText(value, sensitiveValues = []) {
 
 class MiHomeWifiDriver extends Homey.Driver {
 
-  async _diagnoseConnection(address, token) {
-    const result = await diagnoseConnection(address, token);
+  async _diagnoseConnection(address, token, options) {
+    const result = await diagnoseConnection(address, token, options);
     this._logPairingDiagnostic(`[CONNECTION] input=${result.input}, handshake=${result.handshake}, authentication=${result.authentication}`);
     return result;
   }
@@ -177,6 +177,25 @@ class MiHomeWifiDriver extends Homey.Driver {
     }
   }
 
+  async _getPairingModel(data, diagnostic) {
+    this._setPairingDiagnosticStage(diagnostic, 'connection-diagnostic');
+    if (this.acceptsPairingModel) {
+      // Use the model from the authenticated reply. The shared miio cache can
+      // return a device with a stale or missing model after a failed info call.
+      const result = await this._diagnoseConnection(data.address, data.token, { identify: true });
+      const issue = connectionIssue(result);
+      if (issue) throw new Error(this.homey.__(issue));
+      this._setPairingDiagnosticStage(diagnostic, 'model-detection');
+      if (!this.acceptsPairingModel(result.model)) throw new Error(this.homey.__('device.wrongModel'));
+      return result.model;
+    }
+    await this._requirePairingConnection(data);
+    this._setPairingDiagnosticStage(diagnostic, 'miio.device');
+    const device = await miio.device({ address: data.address, token: data.token });
+    this._setPairingDiagnosticStage(diagnostic, 'model-detection');
+    return device.miioModel;
+  }
+
   onPair(session) {
 
     let deviceObject = {};
@@ -185,12 +204,7 @@ class MiHomeWifiDriver extends Homey.Driver {
       deviceObject = {};
       const diagnostic = this._startPairingDiagnostic(data);
       try {
-        this._setPairingDiagnosticStage(diagnostic, 'connection-diagnostic');
-        await this._requirePairingConnection(data);
-        this._setPairingDiagnosticStage(diagnostic, 'miio.device');
-        const device = await miio.device({ address: data.address, token: data.token });
-        this._setPairingDiagnosticStage(diagnostic, 'model-detection');
-        const model = await device.miioModel;
+        const model = await this._getPairingModel(data, diagnostic);
         this._setPairingDiagnosticStage(diagnostic, 'device-object');
         const name = await this.util.getFriendlyNameWiFi(model) || 'Unknown model';
         const device_name = name + ' ('+ model +')';

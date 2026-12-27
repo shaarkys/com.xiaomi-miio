@@ -120,6 +120,7 @@ class Util {
     'zhimi.heater.za2': 'Smart Space Heater 1S',
     'leshow.heater.bs1s': 'Smart Space Heater BS1S',
     'zhimi.heater.nb1': 'Smartmi Smart Fan Heater',
+    'zhimi.heater.zb1': 'Smartmi Smart Convector Heater 1S',
     'zhimi.heater.zb1a': 'Smartmi Smart Convector Heater 1S',
 
     'hyd.airer.znlyj4': 'Mijia Smart Clothes Drying Rack',

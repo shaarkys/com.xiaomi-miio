@@ -76,6 +76,7 @@ function createPollingDevice(miio, { rooms = false } = {}) {
         error_codes: {}
     };
     device._syncModelFromDevice = () => true;
+    device._probeVacuum = async () => ({ input: 'valid', handshake: 'passed', authentication: 'passed', model: device._model });
     device.getAvailable = () => available;
     device.setAvailable = async () => {
         available = true;
@@ -228,7 +229,7 @@ test('main-poll failures tolerate two failures, reset on success, and reconnect 
     assert.equal(device._mainPollFailures, 0, 'the reconnect begins a fresh failure cycle');
     assert.deepEqual(timers.clearIntervals, ['polling-interval']);
     assert.deepEqual(timers.clearTimeouts, ['previous-reconnect-timer']);
-    assert.deepEqual(unavailableCalls, ['device.unreachable']);
+    assert.deepEqual(unavailableCalls, ['device.noStatus']);
     assert.equal(timers.timeouts.length, 1);
     assert.equal(timers.timeouts[0].delay, 60000);
     assert.equal(device.recreateTimeout, timers.timeouts[0]);
@@ -350,7 +351,7 @@ test('X20 Pro still reconnects after repeated failures of its core device-status
     assert.deepEqual(calls.map((batch) => batch.map(({ siid, piid }) => ({ siid, piid }))), [
         [{ siid: 2, piid: 2 }], [{ siid: 2, piid: 2 }], [{ siid: 2, piid: 2 }]
     ]);
-    assert.deepEqual(run.unavailableCalls, ['device.unreachable']);
+    assert.deepEqual(run.unavailableCalls, ['device.noStatus']);
     assert.equal(run.timers.timeouts.length, 1);
     assert.equal(run.timers.timeouts[0].delay, 60000);
     assert.ok(run.errors.some(([message]) => String(message).includes('device_status (2/2)')));
@@ -437,4 +438,23 @@ test('all property read/write call sites use retries two while action retries re
     assert.equal(actionRetries.length, 8);
     assert.equal(actionRetries.filter((retries) => retries === 1).length, 7);
     assert.equal(actionRetries.filter((retries) => retries === 3).length, 1);
+});
+
+test('X20+ queued writes and chunked or queued reads stop at a changed connection', async () => {
+    const calls = [];
+    const replacement = { call: async () => { calls.push('new'); return []; } };
+    const { device } = createPollingDevice({
+        call: async () => {
+            calls.push('old');
+            device.miio = replacement;
+            return [];
+        }
+    });
+    device._applyModelProperties('xiaomi.vacuum.c102gl');
+    device.homey.setTimeout = (callback) => queueMicrotask(callback);
+    const read = device.callVacuumGetProperties(device.deviceProperties.get_properties, { retries: 2 });
+    const queued = device.callVacuumGetProperties(device.deviceProperties.get_rooms, { retries: 2 });
+    const write = device.callVacuumSetProperties([{ siid: 2, piid: 4, value: 1 }], { retries: 2 });
+    await Promise.all([read, queued, write].map((operation) => assert.rejects(operation, /connection changed/)));
+    assert.deepEqual(calls, ['old']);
 });

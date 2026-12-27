@@ -18,6 +18,12 @@
     "no_gateways": "Nessun gateway trovato. \n\n Prima di aggiungere dispositivi, per favore apri le impostazioni del plugin e aggiungi il tuo gateway Xiaomi.\n Il gateway Aqara non è ancora supportato."
   },
   "device": {
+    "invalidSettings": "Verifica l’indirizzo IP e inserisci un token di 32 caratteri esadecimali.",
+    "noHandshake": "L’aspirapolvere non risponde. Verifica l’IP, il Wi-Fi e l’accesso UDP locale alla porta 54321. Impossibile verificare il token.",
+    "noAuthReply": "L’aspirapolvere ha risposto solo al contatto iniziale. Verifica il token attuale, l’IP e l’accesso alla rete locale.",
+    "noModel": "Impossibile identificare l’aspirapolvere. Verifica l’IP e riprova il test di connessione.",
+    "wrongModel": "Questo driver non supporta il modello. Verifica l’IP e il driver selezionato.",
+    "noStatus": "Stato dell’aspirapolvere non valido. Verifica il Wi-Fi e prova la connessione in Ripara.",
     "unreachable": "Dispositivo non raggiungibile: ",
     "noupdates": "Il dispositivo non ha ancora ricevuto aggiornamenti",
     "restarting": "Il gateway si sta riavviando"

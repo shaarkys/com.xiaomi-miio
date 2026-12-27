@@ -267,10 +267,13 @@ class MiWifiDeviceDevice extends Homey.Device {
             return this.miio.call('get_properties', properties, callOptions);
         }
 
+        const connection = this.miio;
         const results = [];
         for (let i = 0; i < properties.length; i += effectiveChunkSize) {
+            if (this.miio !== connection) throw new Error('The MIoT connection changed during a property read.');
             const batch = properties.slice(i, i + effectiveChunkSize);
-            const response = await this.miio.call('get_properties', batch, callOptions);
+            const response = await connection.call('get_properties', batch, callOptions);
+            if (this.miio !== connection) throw new Error('The MIoT connection changed during a property read.');
             if (Array.isArray(response)) {
                 results.push(...response);
             }
@@ -322,8 +325,8 @@ class MiWifiDeviceDevice extends Homey.Device {
         return connection?.destroy();
     }
 
-    openMiioConnection() {
-        return miio.device({ address: this.getSetting('address'), token: this.getSetting('token') });
+    openMiioConnection({ address = this.getSetting('address'), token = this.getSetting('token') } = {}) {
+        return miio.device({ address, token });
     }
 
     /* create device instance and start polling */
@@ -366,15 +369,17 @@ class MiWifiDeviceDevice extends Homey.Device {
                 throw new Error('miio.device returned null');
             }
 
-            // device came back, clear failure counter
-            this.deviceFailures = 0;
-
-            if (!this.getAvailable()) await this.setAvailable();
+            // Some devices require a successful property read to confirm availability.
+            if (!this.waitForFirstPoll) {
+                this.deviceFailures = 0;
+                if (!this.getAvailable()) await this.setAvailable();
+            }
 
             this.startCapabilityListeners();
             this.pollDevice();
         } catch (error) {
             if (this._wifiStopped) return;
+            if (this.handleConnectionFailure) return this.handleConnectionFailure(error);
             // mark unavailable
             this.setUnavailable(this.homey.__('device.unreachable') + error.message).catch((err) => this.error(err));
 
@@ -458,7 +463,8 @@ class MiWifiDeviceDevice extends Homey.Device {
                 this.initialPollTimeout = null;
                 this.retrieveDeviceData();
             }, this.util.getRandomTimeout(5));
-            let interval = this.getSetting('polling') || 60;
+            // A connection started by onSettings can open before Homey commits the change.
+            const interval = (this._connectionPolling ?? this.getSetting('polling')) || 60;
             this.pollingInterval = this.homey.setInterval(() => {
                 this.retrieveDeviceData();
             }, 1000 * interval);

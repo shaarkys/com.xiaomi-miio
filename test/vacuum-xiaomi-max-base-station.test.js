@@ -395,3 +395,52 @@ test('PIID 18 status retains bounded legacy parsing and finite unknown-mode labe
     assert.equal(device._x20BaseStationMode, 99);
     assert.equal(flow.events.length, 1);
 });
+
+test('legacy unknown model keeps capabilities and gains X20+ base-station status only after a real status read', async () => {
+    const { device, added, removed, capabilities, flow } = createOnInitDevice(null);
+    capabilities.delete('alarm_filter_work_time');
+    const before = [...capabilities];
+    const saved = [];
+    let attempts = 0;
+    device.setStoreValue = async (key, value) => {
+        if (key === 'model' && ++attempts === 1) throw new Error('Temporary store failure');
+        saved.push([key, value]);
+    };
+    await device.onInit();
+    assert.deepEqual([...capabilities], before);
+    assert.deepEqual(removed, []);
+    assert.equal(typeof flow.actionListeners.base_station_control, 'function');
+    device.miio = { call() {} };
+    device._probeVacuum = async () => ({
+        input: 'valid', handshake: 'passed', authentication: 'passed', model: 'xiaomi.vacuum.c102gl'
+    });
+    device._roomsDiscovered = true;
+    device.getAvailable = () => true;
+    device.getCapabilityValue = () => undefined;
+    device.getSetting = () => undefined;
+    device.setSettings = async () => {};
+    device.setCapabilityValue = async () => {};
+    device.vacuumCleanerState = () => {};
+    device.vacuumTotals = device.customVacuumConsumables = async () => {};
+    let good = false;
+    const requested = [];
+    device.callVacuumGetProperties = async (properties) => {
+        requested.push(properties[0]);
+        return [{ siid: 2, piid: 1, code: good ? 0 : -1, value: 4 }];
+    };
+    await device.retrieveDeviceData();
+    assert.deepEqual(requested[0], { did: 'device_status', siid: 2, piid: 1 });
+    assert.deepEqual(saved, []);
+    assert.deepEqual(added, []);
+    good = true;
+    await device.retrieveDeviceData();
+    assert.equal(device._pendingModel, 'xiaomi.vacuum.c102gl');
+    assert.deepEqual(added, []);
+    await device.retrieveDeviceData();
+    await device.retrieveDeviceData();
+    assert.equal(attempts, 2);
+    assert.equal(device._pendingModel, null);
+    assert.deepEqual(saved.filter(([key]) => key === 'model'), [['model', 'xiaomi.vacuum.c102gl']]);
+    assert.deepEqual(added, [BASE_STATION_STATUS_CAPABILITY]);
+    assert.deepEqual(removed, []);
+});

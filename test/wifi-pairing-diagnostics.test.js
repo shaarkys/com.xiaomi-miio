@@ -17,6 +17,8 @@ Module._load = function loadWithPairingStubs(request, parent, isMain) {
 };
 
 const WifiDriver = require('../drivers/wifi_driver.js');
+const MaxDriver = require('../drivers/vacuum_xiaomi_vacuum_max/driver.js');
+const MiotDriver = require('../drivers/vacuum_xiaomi_vacuum_miot/driver.js');
 const RiceCookerDriver = require('../drivers/ricecooker_chunmi_cooker_r2/driver.js');
 const RepeaterDriver = require('../drivers/xiaomi_repeater/driver.js');
 Module._load = originalModuleLoad;
@@ -194,4 +196,40 @@ test('repair prevents simultaneous tests for the same device across sessions', a
   complete({ input: 'valid', handshake: 'passed', authentication: 'passed' });
   await pending;
   assert.equal(driver._repairDiagnostics.has(device), false);
+});
+
+test('both X20+ pairing paths require a fresh authenticated model and clear earlier successes', async () => {
+  const data = { address: '192.0.2.1', token: TOKEN, polling: 60 };
+  const model = 'xiaomi.vacuum.c102gl';
+  for (const Driver of [MaxDriver, MiotDriver]) {
+    const { driver, handlers, logs } = createPairingHarness(Driver);
+    driver.homey = { __: (key) => key };
+    driver.manifest = { capabilities: ['onoff', 'vacuum_xiaomi_base_station_status'] };
+    let cachedCalls = 0;
+    miioDevice = async () => { cachedCalls++; return { miioModel: undefined }; };
+    let response = { input: 'valid', handshake: 'passed', authentication: 'passed', model };
+    driver._diagnoseConnection = async (address, token, options) => {
+      assert.deepEqual([address, token, options], [data.address, TOKEN, { identify: true }]);
+      return response;
+    };
+    const paired = await handlers.test_connection(data);
+    assert.deepEqual(paired.store, { model });
+    assert.deepEqual(paired.data, { id: TOKEN });
+    assert.deepEqual(paired.settings, data);
+    if (Driver === MaxDriver) assert.deepEqual(paired.capabilities, driver.manifest.capabilities);
+    for (const [result, message] of [
+      [{ input: 'invalid' }, 'device.invalidSettings'],
+      [{ handshake: 'no_response' }, 'device.noHandshake'],
+      [{ authentication: 'no_response' }, 'device.noAuthReply'],
+      [{ authentication: 'device_error' }, 'device.noModel'],
+      [{ authentication: 'passed' }, 'device.noModel'],
+      [{ authentication: 'passed', model: 'zhimi.airp.vb4' }, 'device.wrongModel']
+    ]) {
+      response = { input: 'valid', handshake: 'passed', ...result };
+      await assert.rejects(handlers.test_connection(data), { message });
+      assert.deepEqual(await handlers.add_device(), {});
+    }
+    assert.equal(cachedCalls, 0);
+    assert.ok(!logs.join(' ').includes(TOKEN));
+  }
 });

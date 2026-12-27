@@ -18,6 +18,12 @@
     "no_gateways": "No se encontraron gateways. \n\n Antes de agregar dispositivos, por favor abres la configuración del plugin y agregues tu gateway Xiaomi.\n El gateway Aqara aún no es compatible."
   },
   "device": {
+    "invalidSettings": "Comprueba la dirección IP e introduce un token de 32 caracteres hexadecimales.",
+    "noHandshake": "La aspiradora no responde. Comprueba la IP, la wifi y el acceso UDP local al puerto 54321. No se pudo verificar el token.",
+    "noAuthReply": "La aspiradora solo respondió al saludo inicial. Comprueba el token actual, la IP y el acceso a la red local.",
+    "noModel": "No se pudo identificar la aspiradora. Comprueba la IP y vuelve a probar la conexión.",
+    "wrongModel": "Este controlador no admite el modelo. Comprueba la IP y el controlador seleccionado.",
+    "noStatus": "No se recibió un estado válido de la aspiradora. Comprueba la wifi y prueba la conexión en Reparar.",
     "unreachable": "El dispositivo está inaccesible: ",
     "noupdates": "El dispositivo aún no ha recibido ninguna actualización",
     "restarting": "La puerta de enlace se está reiniciando"

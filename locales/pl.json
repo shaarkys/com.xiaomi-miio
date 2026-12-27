@@ -18,6 +18,12 @@
     "no_gateways": "Nie znaleziono bramek. \n\n Przed dodaniem urządzeń, otwórz ustawienia wtyczki i dodaj swoją bramkę Xiaomi. \n Bramka Aqara nie jest jeszcze obsługiwana."
   },
   "device": {
+    "invalidSettings": "Sprawdź adres IP i wpisz token złożony z 32 znaków szesnastkowych.",
+    "noHandshake": "Brak odpowiedzi odkurzacza. Sprawdź adres IP, Wi-Fi i lokalny dostęp UDP na porcie 54321. Nie udało się sprawdzić tokenu.",
+    "noAuthReply": "Odkurzacz odpowiedział tylko na wstępne zapytanie. Sprawdź aktualny token, adres IP i dostęp do sieci lokalnej.",
+    "noModel": "Nie udało się rozpoznać odkurzacza. Sprawdź adres IP i ponów test połączenia.",
+    "wrongModel": "Ten sterownik nie obsługuje tego modelu. Sprawdź adres IP i wybrany sterownik.",
+    "noStatus": "Brak prawidłowych danych o stanie odkurzacza. Sprawdź Wi-Fi i przetestuj połączenie w opcji Napraw.",
     "unreachable": "Urządzenie jest niedostępne: ",
     "noupdates": "Urządzenie nie otrzymało jeszcze żadnych aktualizacji",
     "restarting": "Brama jest ponownie uruchamiana"

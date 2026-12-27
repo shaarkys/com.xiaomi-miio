@@ -18,6 +18,12 @@
     "no_gateways": "Keine Gateways gefunden. \n\n Bevor du Geräte hinzufügst, öffne bitte die Plug-in-Einstellungen und füge dein Xiaomi Gateway hinzu.\n Aqara Gateway wird noch nicht unterstützt."
   },
   "device": {
+    "invalidSettings": "IP-Adresse prüfen und ein Token mit 32 Hexadezimalzeichen eingeben.",
+    "noHandshake": "Keine Antwort vom Sauger. IP-Adresse, WLAN und lokalen UDP-Zugriff auf Port 54321 prüfen. Das Token konnte nicht getestet werden.",
+    "noAuthReply": "Der Sauger antwortete nur auf den Handshake. Aktuelles Token, IP-Adresse und lokalen Netzwerkzugriff prüfen.",
+    "noModel": "Sauger nicht erkannt. IP-Adresse prüfen und Verbindung erneut testen.",
+    "wrongModel": "Dieser Treiber unterstützt das Modell nicht. IP-Adresse und ausgewählten Treiber prüfen.",
+    "noStatus": "Kein gültiger Status vom Sauger. WLAN prüfen und den Verbindungstest unter Reparieren starten.",
     "unreachable": "Gerät ist nicht erreichbar: ",
     "noupdates": "Gerät hat noch keine Updates erhalten",
     "restarting": "Gateway wird neu gestartet"

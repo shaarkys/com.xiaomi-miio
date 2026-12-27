@@ -2,7 +2,10 @@
 
 const Homey = require('homey');
 const Device = require('../wifi_device.js');
+const MiioDevice = require('miio/lib/device');
+const { openIsolatedMiioTransport } = require('../../lib/isolated-miio');
 const Util = require('../../lib/util.js');
+const { diagnoseConnection, validConnectionInput, connectionIssue } = require('../../lib/connection-diagnostic.js');
 const M40 = require('../../lib/vacuum-xiaomi-m40.js');
 const { parseMapId, propertyValue, parseMapCatalog } = require('../../lib/saved-vacuum-maps.js');
 
@@ -351,20 +354,7 @@ function getDeviceModelIdentifier(device) {
 }
 
 /** Model → property-set */
-const mapping = {
-    [M40.MODEL]: 'properties_d110ch',
-    'xiaomi.vacuum.d109gl': 'properties_d109gl',
-    'xiaomi.vacuum.d102gl': 'properties_d109gl', // unchanged — you said it’s flawless
-    'xiaomi.vacuum.ov43gb': 'properties_ov43gb',
-    'xiaomi.vacuum.ov21gl': 'properties_ov21gl',
-    'xiaomi.vacuum.d101': 'properties_d101',
-    'xiaomi.vacuum.d101gl': 'properties_d101',
-    'xiaomi.vacuum.ov51gl': 'properties_d101',
-    'xiaomi.vacuum.ov71gl': 'properties_d101',
-    'xiaomi.vacuum.c102gl': 'properties_c102gl', // X20 / X20+ specific minimal + room action change
-    'xiaomi.vacuum.b108gl': 'properties_b108gl',
-    'xiaomi.vacuum.c108': 'properties_c108'
-};
+const mapping = require('./models.js');
 
 /* Some MIoT vacuums time out on a large single-shot get_properties batch
  * even though the connection is healthy and every property returns fine
@@ -1765,6 +1755,103 @@ class XiaomiVacuumMiotDeviceMax extends Device {
         });
     }
 
+    get waitForFirstPoll() {
+        return true;
+    }
+
+    async createDevice() {
+        if (this._wifiStopped || this._creatingDevice || this.recreateTimeout != null) return;
+        this._mainPollFailures = 0;
+        if (this._pendingModel) {
+            // A model that never produced a status belongs only to the old connection.
+            this._pendingModel = null;
+            this._applyModelProperties(this.getStoreValue('model'));
+        }
+        await super.createDevice();
+        // Settings may have changed while miio.device was still connecting.
+        if (this._nextConnectionSettings && !this._wifiStopped) return this.createDevice();
+    }
+
+    async openMiioConnection() {
+        const settings = this._nextConnectionSettings || { address: this.getSetting('address'), token: this.getSetting('token') };
+        this._nextConnectionSettings = null;
+        this._connectionPolling = settings.polling;
+        if (!validConnectionInput(settings.address, settings.token)) {
+            throw Object.assign(new Error('Invalid connection settings'), { code: 'invalid-settings' });
+        }
+        try {
+            return await super.openMiioConnection(settings);
+        } catch (error) {
+            if (error?.code !== 'timeout' || this._wifiStopped || this._nextConnectionSettings) throw error;
+            // miio can route a reply by device ID to a cached, previous IP address.
+            // Try one private socket without modifying the process-wide cache.
+            this.log('[CONNECTION] Shared handshake timed out, trying an isolated connection.');
+            return this._openIsolatedVacuum(settings);
+        }
+    }
+
+    async _openIsolatedVacuum({ address, token }) {
+        const transport = await openIsolatedMiioTransport({ address, token });
+        try {
+            const { info } = transport;
+            await info.handshake();
+            if (this._wifiStopped || this._nextConnectionSettings) throw new Error('Connection superseded');
+            try {
+                const reply = await info.call('miIO.info', [], { retries: 2 });
+                if (typeof reply?.model === 'string') info.model = reply.model;
+            } catch (error) {
+                // A paired vacuum may still answer get_properties if info is unavailable.
+                this.log(`[CONNECTION] Isolated information request failed: ${this._getSafeErrorDetails(error)}.`);
+            }
+            const device = new MiioDevice({ api: info, ref: { release: transport.close } });
+            await device.init();
+            return device;
+        } catch (error) {
+            transport.close();
+            throw error;
+        }
+    }
+
+    refreshDeviceConnection() {
+        return this.createDevice();
+    }
+
+    handleConnectionFailure(error) {
+        if (this._nextConnectionSettings) return;
+        const issue = error?.code === 'invalid-settings' ? 'device.invalidSettings' : 'device.noHandshake';
+        this.error(`[CONNECTION] Open failed: ${this._getSafeErrorDetails(error)}.`);
+        return this._scheduleVacuumReconnect(issue);
+    }
+
+    async _probeVacuum() {
+        const result = await diagnoseConnection(this.getSetting('address'), this.getSetting('token'), { identify: true });
+        this.log(`[CONNECTION] input=${result.input}, handshake=${result.handshake}, authentication=${result.authentication}`);
+        return result;
+    }
+
+    async _scheduleVacuumReconnect(issue) {
+        if (this._wifiStopped) return;
+        this.homey.clearInterval(this.pollingInterval);
+        this.pollingInterval = null;
+        if (this.initialPollTimeout != null) this.homey.clearTimeout(this.initialPollTimeout);
+        this.initialPollTimeout = null;
+        if (this.recreateTimeout != null) this.homey.clearTimeout(this.recreateTimeout);
+        this.deviceFailures = Math.min((this.deviceFailures || 0) + 1, 5);
+        const seconds = Math.min(60 * 2 ** (this.deviceFailures - 1), 600);
+        const retry = this.homey.setTimeout(() => {
+            if (this.recreateTimeout !== retry || this._wifiStopped) return;
+            this.recreateTimeout = null;
+            return this.createDevice();
+        }, seconds * 1000);
+        this.recreateTimeout = retry;
+        this.log(`[CONNECTION] ${issue}, reconnecting in ${seconds} seconds.`);
+        try {
+            await this.setUnavailable(this.homey.__(issue));
+        } catch (error) {
+            this.error(`[CONNECTION] Failed to mark device unavailable: ${this._getSafeErrorDetails(error)}.`);
+        }
+    }
+
     _applyModelProperties(model) {
         const mappedKey = mapping[model];
         const previousModel = this._model;
@@ -1794,39 +1881,51 @@ class XiaomiVacuumMiotDeviceMax extends Device {
         this._timeDivisor = (this.deviceProperties.scale && this.deviceProperties.scale.time_divisor) || 3600;
     }
 
-    _syncModelFromDevice() {
-        const actualModel = this._getDeviceModel();
-        if (!actualModel) return true;
-
-        if (this._model !== actualModel) {
-            if (!this._modelMismatchLogged) {
-                this.log(`[MODEL] Detected model change: ${this._model || 'unknown'} -> ${actualModel}`);
-                this._modelMismatchLogged = true;
+    async _syncModelFromDevice() {
+        const connection = this.miio;
+        let model = this._getDeviceModel();
+        if (model === 'unknown') model = null;
+        if (!model && Object.hasOwn(mapping, this._model)) return true;
+        if (!model) {
+            // Never send the d109gl fallback property set to an unidentified vacuum.
+            const result = await this._probeVacuum();
+            if (this._wifiStopped || this.miio !== connection) return false;
+            const issue = connectionIssue(result);
+            if (issue) {
+                await this._scheduleVacuumReconnect(issue);
+                return false;
             }
-            this._resetX20StatusTracking();
-            this._model = actualModel;
-            try {
-                this.setStoreValue('model', actualModel);
-            } catch (_) {}
+            model = result.model;
         }
-
-        const mappedKey = mapping[this._model];
-        if (!mappedKey) {
-            if (this._unsupportedModel !== this._model) {
-                this._unsupportedModel = this._model;
-                this.log(`[MODEL] Unsupported model for vacuum_xiaomi_vacuum_max: ${this._model}`);
-            }
-            if (this.getAvailable()) {
-                this.setUnavailable(`Unsupported model for this driver: ${this._model}`).catch(() => {});
-            }
+        if (!Object.hasOwn(mapping, model)) {
+            await this._scheduleVacuumReconnect('device.wrongModel');
             return false;
         }
-
-        if (this._unsupportedModel) this._unsupportedModel = null;
-
-        this._applyModelProperties(this._model);
-
+        if (model !== this._model) {
+            this.log(`[MODEL] Detected supported vacuum: ${model}.`);
+            this._resetX20StatusTracking();
+            this._applyModelProperties(model);
+            this.vacuumConsumables = this.deviceProperties.supports.consumables ? this.customVacuumConsumables : async () => {};
+            this._pendingModel = model;
+        }
         return true;
+    }
+
+    async _persistDetectedModel() {
+        const model = this._pendingModel;
+        if (!model) return;
+        const connection = this.miio;
+        try {
+            await this.setStoreValue('model', model);
+            if (this._wifiStopped || this.miio !== connection || this._pendingModel !== model) return;
+            this._pendingModel = null;
+            this.log(`[MIGRATION] Saved vacuum model ${model} after a successful status read.`);
+        } catch (error) {
+            this.error(`[MIGRATION] Could not save vacuum model: ${this._getSafeErrorDetails(error)}.`);
+            return;
+        }
+        await this._migrateBaseStationStatusCapability();
+        await this._migrateConsumableLifeCapabilities();
     }
 
     async _migrateBaseStationStatusCapability() {
@@ -1920,6 +2019,7 @@ class XiaomiVacuumMiotDeviceMax extends Device {
                 } catch (_) {}
             }
 
+            const knownModel = Object.hasOwn(mapping, model);
             const optionalCapabilities = [
                 { id: 'vacuum_xiaomi_mop_mode_max', supported: this.deviceProperties.supports.mopmode },
                 { id: 'vacuum_xiaomi_cleaning_mode_max', supported: this.deviceProperties.supports.cleaning_mode },
@@ -1931,7 +2031,7 @@ class XiaomiVacuumMiotDeviceMax extends Device {
                 { id: 'alarm_filter_work_time', supported: this.deviceProperties.supports.consumables },
                 { id: 'alarm_water_shortage', supported: this.deviceProperties.supports.water_shortage !== false }
             ];
-            for (const capability of optionalCapabilities) {
+            for (const capability of knownModel ? optionalCapabilities : []) {
                 if (capability.supported && !this.hasCapability(capability.id)) {
                     await this.addCapability(capability.id);
                 }
@@ -1940,12 +2040,12 @@ class XiaomiVacuumMiotDeviceMax extends Device {
                 }
             }
 
-            if (this.deviceProperties.supports.carpet_avoidance) {
+            if (knownModel && this.deviceProperties.supports.carpet_avoidance) {
                 await this.updateCapabilityValue('vacuum_xiaomi_carpet_mode_max', this._carpetModeState);
             }
 
             // RESET consumable alarms (only for models that support them)
-            if (this.deviceProperties.supports.consumables) {
+            if (knownModel && this.deviceProperties.supports.consumables) {
                 this.updateCapabilityValue('alarm_main_brush_work_time', false);
                 this.updateCapabilityValue('alarm_side_brush_work_time', false);
                 this.updateCapabilityValue('alarm_filter_work_time', false);
@@ -2170,8 +2270,8 @@ class XiaomiVacuumMiotDeviceMax extends Device {
                 this.createDevice();
                 return;
             }
-            if (!this._syncModelFromDevice()) return;
             pollConnection = this.miio;
+            if (!(await this._syncModelFromDevice()) || this._wifiStopped || this.miio !== pollConnection) return;
 
             let result;
             try {
@@ -2180,6 +2280,13 @@ class XiaomiVacuumMiotDeviceMax extends Device {
                     this.log('[POLL] Discarding readings from a replaced connection.');
                     return;
                 }
+                if (this._pendingModel || this._model === 'xiaomi.vacuum.c102gl') {
+                    const status = this.deviceProperties.get_properties.find((prop) => prop.did === 'device_status');
+                    if (!Array.isArray(result) || !result.some((item) => item?.siid === status.siid
+                        && item.piid === status.piid && item.code === 0 && Number.isFinite(item.value))) {
+                        throw new Error('No valid vacuum status in the property reply');
+                    }
+                }
                 const recoveredFailures = this._mainPollFailures || 0;
                 if (recoveredFailures > 0) {
                     const suffix = recoveredFailures === 1 ? '' : 's';
@@ -2187,6 +2294,9 @@ class XiaomiVacuumMiotDeviceMax extends Device {
                 }
                 this._mainPollFailures = 0;
                 mainPollSucceeded = true;
+                this.deviceFailures = 0;
+                if (this.recreateTimeout != null) this.homey.clearTimeout(this.recreateTimeout);
+                this.recreateTimeout = null;
             } catch (error) {
                 if (this.miio !== pollConnection) {
                     this.log('[POLL] Ignoring a property failure from a replaced connection.');
@@ -2196,12 +2306,15 @@ class XiaomiVacuumMiotDeviceMax extends Device {
                 return;
             }
 
+            if (this._pendingModel) await this._persistDetectedModel();
+            if (this._wifiStopped || this.miio !== pollConnection) return;
             try {
                 await this._observeX20StatusPoll(result);
             } catch (error) {
                 this.error(`[FLOW] Failed to process raw/base-station status poll: ${this._getSafeErrorDetails(error)}`);
             }
 
+            if (this.miio !== pollConnection) return;
             // Fetch rooms only when needed and only until discovered
             let result_rooms = null;
             if (this.deviceProperties.supports.rooms && !this._roomsDiscovered) {
@@ -2226,6 +2339,7 @@ class XiaomiVacuumMiotDeviceMax extends Device {
                             [{ did: 'rooms', siid: 7, piid: 3 }]
                         ];
                         for (const c of candidates) {
+                            if (this.miio !== pollConnection) return;
                             try {
                                 const r = await this.callVacuumGetProperties(c, { retries: 2 });
                                 if (r && r[0] && r[0].value) {
@@ -2720,7 +2834,6 @@ class XiaomiVacuumMiotDeviceMax extends Device {
 
         const lifetimeKeys = ['total_work_time', 'total_cleared_area', 'total_clean_count'];
         const changedLifetime = changedKeys.filter((k) => lifetimeKeys.includes(k));
-        if (!changedLifetime.length) return true;
 
         try {
             if (changedLifetime.includes('total_work_time')) {
@@ -2735,6 +2848,13 @@ class XiaomiVacuumMiotDeviceMax extends Device {
         } catch (err) {
             this.error('Failed to sync lifetime totals from settings', err);
             return Promise.reject(err);
+        }
+        if (changedKeys.some((key) => ['address', 'token', 'polling'].includes(key))) {
+            if (this.recreateTimeout != null) this.homey.clearTimeout(this.recreateTimeout);
+            this.recreateTimeout = null;
+            this.deviceFailures = 0;
+            this._nextConnectionSettings = { address: newSettings.address, token: newSettings.token, polling: newSettings.polling };
+            this.createDevice().catch((error) => this.error(this._getSafeErrorDetails(error)));
         }
         return true;
     }
@@ -3486,6 +3606,7 @@ class XiaomiVacuumMiotDeviceMax extends Device {
         const isProMainPoll = this.getModelIdentifier() === 'xiaomi.vacuum.d102gl'
             && Array.isArray(properties) && properties.length > 0 && properties === this.deviceProperties?.get_properties;
         return this._queuePropertyOperation(() => {
+            if (this.miio !== connection) throw new Error('The vacuum connection changed before the property read.');
             if (isProMainPoll) return this._readX20ProPollProperties(properties, options, connection);
             const chunkSize = GET_PROPERTIES_CHUNK_SIZE[this.getModelIdentifier()] ?? DEFAULT_GET_PROPERTIES_CHUNK_SIZE;
             return this.callMiotGetProperties(properties, { ...options, chunkSize, delayMs: GET_PROPERTIES_CHUNK_DELAY_MS });
@@ -3525,6 +3646,8 @@ class XiaomiVacuumMiotDeviceMax extends Device {
         const rawMessage = error && typeof error.message === 'string' ? error.message : 'Unknown error';
         const safeMessage = rawMessage
             .replace(/\b(password|token|secret|api[_-]?key|authorization|cookie)\b\s*[:=]\s*[^,;\r\n]*/gi, '$1=[redacted]')
+            .replace(/\b[a-f0-9]{32}\b/gi, '[redacted]')
+            .replace(/\b(?:\d{1,3}\.){3}\d{1,3}\b/g, '[address]')
             .replace(/\s+/g, ' ')
             .trim()
             .slice(0, 180) || 'Unknown error';
@@ -3545,27 +3668,28 @@ class XiaomiVacuumMiotDeviceMax extends Device {
         }
 
         this._mainPollFailures = 0;
-        this.homey.clearInterval(this.pollingInterval);
-        if (this.recreateTimeout !== undefined && this.recreateTimeout !== null) {
-            this.homey.clearTimeout(this.recreateTimeout);
-        }
-
+        this.error(`[POLL] Main property read failed (3/3): ${details}.`);
+        const connection = this.miio;
+        let issue = 'device.noStatus';
         try {
-            await this.setUnavailable(this.homey.__('device.unreachable'));
-        } catch (error) {
-            this.error(`[POLL] Failed to mark device unavailable after repeated property read failures: ${this._getSafeErrorDetails(error)}.`);
+            const result = await this._probeVacuum();
+            const failure = connectionIssue(result);
+            if (failure && failure !== 'device.noModel') issue = failure;
+            if (result.model && !Object.hasOwn(mapping, result.model)) issue = 'device.wrongModel';
+        } catch (probeError) {
+            this.error(`[CONNECTION] Diagnostic failed: ${this._getSafeErrorDetails(probeError)}.`);
         }
-
-        this.recreateTimeout = this.homey.setTimeout(() => {
-            this.recreateTimeout = null;
-            this.createDevice();
-        }, 60000);
-        this.error(`[POLL] Main property read failed (3/3): ${details}; reconnecting in 60 seconds.`);
+        if (!this._wifiStopped && this.miio === connection) await this._scheduleVacuumReconnect(issue);
     }
 
     callVacuumSetProperties(properties, options = { retries: 2 }, direct = false) {
+        const connection = this.miio;
+        const model = this.getModelIdentifier();
         const write = () => {
-            if (this.getModelIdentifier() === 'xiaomi.vacuum.d109gl') {
+            if (this._wifiStopped || this.miio !== connection || this.getModelIdentifier() !== model) {
+                throw new Error('The vacuum connection changed before the property write.');
+            }
+            if (model === 'xiaomi.vacuum.d109gl') {
                 return this.callMiotSetProperties(properties, options);
             }
             if (!this.miio || typeof this.miio.call !== 'function') {

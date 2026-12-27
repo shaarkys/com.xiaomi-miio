@@ -18,6 +18,12 @@
     "no_gateways": "Aucune passerelle trouvée. \n\n Avant d'ajouter des appareils, veuillez ouvrir les paramètres du plugin et ajouter votre passerelle Xiaomi.\n La passerelle Aqara n'est pas encore prise en charge."
   },
   "device": {
+    "invalidSettings": "Vérifiez l’adresse IP et saisissez un jeton de 32 caractères hexadécimaux.",
+    "noHandshake": "L’aspirateur ne répond pas. Vérifiez l’adresse IP, le Wi-Fi et l’accès UDP local au port 54321. Le jeton n’a pas pu être testé.",
+    "noAuthReply": "L’aspirateur n’a répondu qu’à la prise de contact. Vérifiez le jeton actuel, l’adresse IP et l’accès au réseau local.",
+    "noModel": "Impossible d’identifier l’aspirateur. Vérifiez l’adresse IP et testez à nouveau la connexion.",
+    "wrongModel": "Ce pilote ne prend pas en charge ce modèle. Vérifiez l’adresse IP et le pilote choisi.",
+    "noStatus": "Aucun état exploitable reçu de l’aspirateur. Vérifiez le Wi-Fi et testez la connexion dans Réparer.",
     "unreachable": "Appareil injoignable : ",
     "noupdates": "L'appareil n'a pas encore reçu de mises à jour",
     "restarting": "La passerelle redémarre"
