@@ -75,7 +75,9 @@ test('invalid, missing and out-of-range readings keep previous values; valid rep
     await device._updateConsumableLifeCapabilities([]);
     assert.equal(capabilities.get('alarm_vacuum_dust_bag'), false);
     assert.equal(capabilities.get('alarm_vacuum_mop'), true);
-    assert.equal(triggers.at(-1).consumable, 'Mop');
+    assert.equal(triggers.filter(({ id }) => id === 'alertVacuum').at(-1).consumable, 'Mop');
+    assert.ok(triggers.some(({ id, remaining_percent }) => id === 'h40_dust_bag_warning_off' && remaining_percent === 100));
+    assert.ok(triggers.some(({ id, remaining_percent }) => id === 'h40_mop_warning_on' && remaining_percent === 10));
 });
 
 test('transport error keeps old readings, stops optional reads for that poll and permits recovery', async () => {
@@ -192,4 +194,93 @@ test('H40 display translation preserves unknown diagnostics and raw English valu
     other.device.homey.__ = dutch.__;
     await other.device._updateBaseStationStatusCapability('Idle');
     assert.equal(other.capabilities.get(capability), 'Idle');
+});
+
+test('all ten H40 Flow cards match their capability filters and have EN/NL titles and a numeric token', () => {
+    const driverFlow = require('../drivers/vacuum_xiaomi_vacuum_max/driver.flow.compose.json');
+    const driver = Object.create(VacuumDriver.prototype);
+    driver.manifest = require('../drivers/vacuum_xiaomi_vacuum_max/driver.compose.json');
+    const cardIds = driverFlow.triggers.filter((card) => card.id.startsWith('h40_')).map((card) => card.id);
+    assert.equal(cardIds.length, 10);
+    assert.equal(new Set(cardIds).size, 10);
+    for (const { capability, alarm, legacyAlarm, flowKey } of H40.READINGS.filter((entry) => entry.flowKey)) {
+        for (const suffix of ['on', 'off']) {
+            const card = driverFlow.triggers.find((entry) => entry.id === `h40_${flowKey}_warning_${suffix}`);
+            assert.ok(card);
+            assert.ok(card.title.en);
+            assert.ok(card.title.nl);
+            assert.deepEqual(card.tokens.map(({ name, type }) => [name, type]), [['remaining_percent', 'number']]);
+            const filterCaps = card.$filter.split('=')[1].split(',');
+            assert.deepEqual(filterCaps, [capability, alarm || legacyAlarm]);
+            assert.ok(filterCaps.every((cap) => driver.getPairingCapabilities(H40.MODEL).includes(cap)));
+            assert.ok(!filterCaps.every((cap) => driver.getPairingCapabilities('xiaomi.vacuum.ov21gl').includes(cap)));
+        }
+    }
+});
+
+test('each H40 maintenance warning fires once on and once off, after a known valid state', async () => {
+    const definitions = H40.READINGS.filter((entry) => entry.flowKey);
+    const alarms = definitions.map((entry) => entry.alarm || entry.legacyAlarm);
+    const { device, capabilities, triggers } = createDevice(H40.MODEL, [...H40.CAPABILITIES, ...alarms]);
+    const pollWith = async (value) => {
+        device.callVacuumGetProperties = async ([p]) => [{ ...p, code: 0, value }];
+        await device._updateConsumableLifeCapabilities(definitions.filter((d) => d.mainPoll).map((d) => ({ ...d, code: 0, value })));
+    };
+    await pollWith(100);
+    assert.equal(triggers.length, 0, 'unknown initial state does not create recovery events');
+    await pollWith(0);
+    assert.ok(alarms.every((id) => capabilities.get(id) === true));
+    await pollWith(0);
+    assert.equal(triggers.filter((event) => event.id === 'alertVacuum').length, 5);
+    assert.deepEqual(triggers.filter((event) => event.id.startsWith('h40_')), definitions.map(({ flowKey }) => ({
+        id: `h40_${flowKey}_warning_on`, remaining_percent: 0
+    })));
+    // A failed property read must not claim maintenance was completed.
+    device.callVacuumGetProperties = async ([p]) => [{ ...p, code: -1, value: 100 }];
+    await device._updateConsumableLifeCapabilities(definitions.filter((d) => d.mainPoll).map((d) => ({ ...d, code: -1, value: 100 })));
+    assert.ok(alarms.every((id) => capabilities.get(id) === true));
+    assert.equal(triggers.length, 10);
+    await pollWith(100);
+    await pollWith(100);
+    assert.ok(alarms.every((id) => capabilities.get(id) === false));
+    assert.deepEqual(triggers.filter((event) => event.id.endsWith('_off')), definitions.map(({ flowKey }) => ({
+        id: `h40_${flowKey}_warning_off`, remaining_percent: 100
+    })));
+    assert.equal(triggers.length, 15);
+});
+
+test('legacy H40 settings and tokens do not duplicate alarm processing; original thresholds are retained', async () => {
+    const definitions = H40.READINGS.filter((entry) => entry.legacyAlarm);
+    const { device, capabilities, triggers } = createDevice(H40.MODEL, [...H40.CAPABILITIES, ...definitions.map((entry) => entry.legacyAlarm)]);
+    const settings = { alarm_threshold: 20 };
+    device.getSetting = (key) => settings[key];
+    device.setSettings = async (values) => Object.assign(settings, values);
+    const tokenValues = [];
+    device.main_brush_lifetime_token = { setValue: async (value) => tokenValues.push(value) };
+    await device.customVacuumConsumables([{ main_brush_work_time: 0, side_brush_work_time: 0, filter_work_time: 0 }]);
+    assert.equal(settings.main_brush_work_time, '0%');
+    assert.ok(tokenValues.includes(0));
+    assert.equal(triggers.length, 0);
+    const main = definitions[0];
+    const args = { ...main, alarm: main.legacyAlarm };
+    capabilities.set(main.legacyAlarm, true);
+    await device._updateH40MaintenanceAlarm(args, 20);
+    assert.equal(capabilities.get(main.legacyAlarm), true);
+    await device._updateH40MaintenanceAlarm(args, 21);
+    assert.deepEqual(triggers, [{ id: 'h40_main_brush_warning_off', remaining_percent: 21 }]);
+});
+
+test('H40 trigger delivery is skipped after failed capability write and on other models', async () => {
+    const dust = H40.READINGS.find((entry) => entry.flowKey === 'dust_bag');
+    const { device, capabilities, triggers, errors } = createDevice();
+    capabilities.set(dust.alarm, false);
+    device.setCapabilityValue = async () => { throw new Error('test failed write'); };
+    await device._updateH40MaintenanceAlarm(dust, 0);
+    assert.equal(triggers.length, 0);
+    assert.equal(errors.length, 1);
+    const other = createDevice('xiaomi.vacuum.ov21gl', [dust.alarm]);
+    other.capabilities.set(dust.alarm, false);
+    await other.device._updateH40MaintenanceAlarm(dust, 0);
+    assert.equal(other.triggers.length, 0);
+    assert.equal(other.capabilities.get(dust.alarm), false);
 });

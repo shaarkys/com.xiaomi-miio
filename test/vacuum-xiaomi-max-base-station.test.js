@@ -397,3 +397,18 @@ test('PIID 18 status retains bounded legacy parsing and finite unknown-mode labe
     assert.equal(device._x20BaseStationMode, 99);
     assert.equal(flow.events.length, 1);
 });
+
+test('H40 initialization does not reset persisted maintenance alarms; other models retain legacy initialization', async () => {
+    const alarmIds = ['alarm_main_brush_work_time', 'alarm_side_brush_work_time', 'alarm_filter_work_time', 'alarm_vacuum_dust_bag', 'alarm_vacuum_mop'];
+    const h40 = createOnInitDevice('xiaomi.vacuum.ov51gl');
+    const h40Writes = [];
+    h40.device.updateCapabilityValue = async (id, value) => h40Writes.push([id, value]);
+    await h40.device.onInit();
+    await h40.device.onInit();
+    assert.deepEqual(h40Writes.filter(([id]) => alarmIds.includes(id)), []);
+    const legacy = createOnInitDevice('xiaomi.vacuum.d102gl');
+    const legacyWrites = [];
+    legacy.device.updateCapabilityValue = async (id, value) => legacyWrites.push([id, value]);
+    await legacy.device.onInit();
+    assert.deepEqual(legacyWrites.filter(([id]) => alarmIds.includes(id)), alarmIds.slice(0, 3).map((id) => [id, false]));
+});
