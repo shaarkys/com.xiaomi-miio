@@ -18,6 +18,12 @@
     "no_gateways": "No gateways found. \n\n Before adding devices, please open the plugin settings and add your Xiaomi gateway.\n Aqara gateway is not yet supported."
   },
   "device": {
+    "invalidSettings": "Check the IP address and enter a 32-character hexadecimal token.",
+    "noHandshake": "No reply from the vacuum. Check its IP address, Wi-Fi and local UDP access on port 54321. The token could not be tested.",
+    "noAuthReply": "The vacuum replied to the handshake only. Check its current token, IP address and local network access.",
+    "noModel": "Could not identify the vacuum. Check its IP address and try the connection test again.",
+    "wrongModel": "This model is unsupported by this driver. Check the IP address and selected vacuum driver.",
+    "noStatus": "No usable status from the vacuum. Check its Wi-Fi and run the connection test in Repair.",
     "unreachable": "Device is unreachable: ",
     "noupdates": "Device has not received any updates yet",
     "restarting": "Gateway is restarting"

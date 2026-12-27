@@ -18,6 +18,12 @@
     "no_gateways": "Geen gateways gevonden. Open voordat u apparaten toevoegt de plug-ininstellingen en voeg uw Xiaomi-gateway toe. Aqara gateway wordt nog niet ondersteund."
   },
   "device": {
+    "invalidSettings": "Controleer het IP-adres en voer een token van 32 hexadecimale tekens in.",
+    "noHandshake": "Geen antwoord van de stofzuiger. Controleer het IP-adres, wifi en lokale UDP-toegang op poort 54321. Het token kon niet worden getest.",
+    "noAuthReply": "De stofzuiger reageerde alleen op de handshake. Controleer het huidige token, het IP-adres en de lokale netwerktoegang.",
+    "noModel": "De stofzuiger kon niet worden herkend. Controleer het IP-adres en test de verbinding opnieuw.",
+    "wrongModel": "Dit stuurprogramma ondersteunt dit model niet. Controleer het IP-adres en het gekozen stuurprogramma.",
+    "noStatus": "Geen bruikbare status van de stofzuiger. Controleer wifi en test de verbinding via Repareren.",
     "unreachable": "Apparaat is onbereikbaar: ",
     "noupdates": "Apparaat heeft nog geen updates ontvangen",
     "restarting": "Gateway wordt opnieuw opgestart"
