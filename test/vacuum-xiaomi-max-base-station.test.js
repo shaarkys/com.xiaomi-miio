@@ -173,7 +173,7 @@ test('pairing adds the base-station capability only for the exact supported mode
     assert.ok(driverCompose.capabilities.includes(BASE_STATION_STATUS_CAPABILITY));
     assert.deepEqual(capabilityCompose, {
         type: 'string',
-        title: { en: 'Base station status' },
+        title: { en: 'Base station status', nl: 'Basisstation' },
         getable: true,
         setable: false,
         insights: false,
@@ -206,7 +206,9 @@ test('onInit migrates the base-station capability idempotently and preserves ini
 
     const failed = createOnInitDevice('xiaomi.vacuum.ov51gl', { failBaseStationMigration: true });
     await failed.device.onInit();
-    assert.deepEqual(failed.added, [BASE_STATION_STATUS_CAPABILITY]);
+    const H40 = require('../lib/vacuum-xiaomi-h40.js');
+    assert.deepEqual(failed.added, [BASE_STATION_STATUS_CAPABILITY, ...H40.CAPABILITIES]);
+    assert.ok(H40.CAPABILITIES.every((cap) => failed.capabilities.has(cap)), 'a failed base-station migration must not prevent H40 maintenance migration');
     assert.ok(failed.errors.some((args) => args.join(' ').includes('base station migration failed')));
     assert.equal(typeof failed.flow.actionListeners.base_station_control, 'function', 'the failed migration must not stop later initialization');
 

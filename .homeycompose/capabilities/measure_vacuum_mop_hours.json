@@ -1,0 +1,17 @@
+{
+  "type": "number",
+  "title": {
+    "en": "Mop hours",
+    "nl": "Dweil uren"
+  },
+  "getable": true,
+  "setable": false,
+  "units": {
+    "en": "h",
+    "nl": "u"
+  },
+  "decimals": 0,
+  "min": 0,
+  "uiComponent": "sensor",
+  "icon": "/assets/icons/vacuum-mop.svg"
+}

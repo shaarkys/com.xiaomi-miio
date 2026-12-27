@@ -21,5 +21,18 @@
     "unreachable": "Apparaat is onbereikbaar: ",
     "noupdates": "Apparaat heeft nog geen updates ontvangen",
     "restarting": "Gateway wordt opnieuw opgestart"
+  },
+  "h40": {
+    "status": {
+      "everything_ok": "Alles in orde",
+      "ok": "Alles in orde",
+      "busy": "Bezig",
+      "working": "Aan het schoonmaken",
+      "idle": "Stand-by",
+      "drying": "Drogen",
+      "dust_collection": "Stofreservoir legen",
+      "mop_washing": "Dweil reinigen",
+      "unknown_error": "Onbekende fout"
+    }
   }
 }

@@ -1,7 +1,7 @@
 {
   "title": {
     "en": "Dust bag left (%)",
-    "nl": "Stofzak over (%)",
+    "nl": "Stofzak over",
     "da": "Støvsugerpose tilbage (%)",
     "de": "Staubbeutel verbleibend (%)",
     "es": "Bolsa de polvo restante (%)",
@@ -30,5 +30,6 @@
     "ru": "%",
     "ko": "%"
   },
-  "uiComponent": "sensor"
+  "uiComponent": "sensor",
+  "icon": "/assets/icons/vacuum_dust_bag.svg"
 }

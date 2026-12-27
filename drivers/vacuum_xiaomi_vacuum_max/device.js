@@ -4,6 +4,7 @@ const Homey = require('homey');
 const Device = require('../wifi_device.js');
 const Util = require('../../lib/util.js');
 const M40 = require('../../lib/vacuum-xiaomi-m40.js');
+const H40 = require('../../lib/vacuum-xiaomi-h40.js');
 const { parseMapId, propertyValue, parseMapCatalog } = require('../../lib/saved-vacuum-maps.js');
 
 /* supported devices */
@@ -753,7 +754,8 @@ class XiaomiVacuumMiotDeviceMax extends Device {
     async _updateBaseStationStatusCapability(modeName) {
         try {
             if (typeof this.hasCapability !== 'function' || !this.hasCapability(BASE_STATION_STATUS_CAPABILITY)) return;
-            await this.setCapabilityValue(BASE_STATION_STATUS_CAPABILITY, modeName);
+            const displayMode = this.getModelIdentifier() === H40.MODEL ? H40.translateStatus(this.homey, modeName) : modeName;
+            await this.setCapabilityValue(BASE_STATION_STATUS_CAPABILITY, displayMode);
         } catch (error) {
             const details = typeof this._getSafeErrorDetails === 'function' ? this._getSafeErrorDetails(error) : (error && error.message) || 'Unknown error';
             if (typeof this.error === 'function') this.error(`[BASE_STATION] Failed to update status capability: ${details}`);
@@ -1845,9 +1847,10 @@ class XiaomiVacuumMiotDeviceMax extends Device {
     }
 
     async _migrateConsumableLifeCapabilities() {
-        if (this._model !== 'xiaomi.vacuum.ov21gl') return;
+        const capabilities = this._model === H40.MODEL ? H40.CAPABILITIES
+            : this._model === 'xiaomi.vacuum.ov21gl' ? OV21GL_CONSUMABLE_LIFE_CAPABILITIES : [];
 
-        for (const capability of OV21GL_CONSUMABLE_LIFE_CAPABILITIES) {
+        for (const capability of capabilities) {
             if (this.hasCapability(capability)) continue;
             this.log(`[MIGRATION] Adding ${capability} for ${this._model}.`);
             try {
@@ -1859,7 +1862,63 @@ class XiaomiVacuumMiotDeviceMax extends Device {
         }
     }
 
+    async _updateH40Maintenance(result) {
+        const connection = this.miio;
+        let optionalReadFailed = false;
+        for (const definition of H40.READINGS) {
+            if (this.miio !== connection || this._model !== H40.MODEL) return;
+            const { capability, alarm, label, siid, piid, did, mainPoll } = definition;
+            if (!this.hasCapability(capability) && !(alarm && this.hasCapability(alarm))) continue;
+            let readings = result;
+            if (!mainPoll) {
+                if (optionalReadFailed) continue;
+                try {
+                    // The seven extra readings are optional; single-property reads
+                    // match the verified hardware requests and avoid large batches.
+                    readings = await this.callVacuumGetProperties([{ did, siid, piid }], { retries: 1 });
+                } catch (error) {
+                    if (!this._h40MaintenanceReadFailureLogged) {
+                        this.error(`[H40] Optional maintenance read failed: ${this._getSafeErrorDetails(error)}; keeping previous values.`);
+                        this._h40MaintenanceReadFailureLogged = true;
+                    }
+                    optionalReadFailed = true;
+                    continue;
+                }
+            }
+            if (this.miio !== connection || this._model !== H40.MODEL) return;
+            const value = H40.readValue(readings, definition);
+            if (value === undefined) continue;
+            try {
+                if (this.hasCapability(capability) && value !== this.getCapabilityValue(capability)) {
+                    await this.setCapabilityValue(capability, value);
+                }
+            } catch (error) {
+                this.error(`[H40] Failed to update ${capability}: ${this._getSafeErrorDetails(error)}.`);
+            }
+            if (alarm && this.hasCapability(alarm)) {
+                if (this.miio !== connection || this._model !== H40.MODEL) return;
+                const threshold = this.getSetting('alarm_threshold');
+                const active = value < (Number.isFinite(threshold) && threshold >= 1 && threshold <= 90 ? threshold : 20);
+                if (active !== this.getCapabilityValue(alarm)) {
+                    try {
+                        await this.setCapabilityValue(alarm, active);
+                        if (active) {
+                            await this.homey.flow.getDeviceTriggerCard('alertVacuum').trigger(this, { consumable: label, value: value + '%' });
+                        }
+                    } catch (error) {
+                        this.error(`[H40] Failed to update/trigger ${alarm}: ${this._getSafeErrorDetails(error)}.`);
+                    }
+                }
+            }
+        }
+        if (!optionalReadFailed) this._h40MaintenanceReadFailureLogged = false;
+    }
+
     async _updateConsumableLifeCapabilities(result) {
+        if (this._model === H40.MODEL) {
+            await this._updateH40Maintenance(result);
+            return;
+        }
         for (const { supported, property, capability } of [
             { supported: this.deviceProperties.supports.mop_life_level, property: 'mop_life_level', capability: OV21GL_CONSUMABLE_LIFE_CAPABILITIES[0] },
             { supported: this.deviceProperties.supports.dust_bag_life_level, property: 'dust_bag_life_level', capability: OV21GL_CONSUMABLE_LIFE_CAPABILITIES[1] }
@@ -2444,7 +2503,12 @@ class XiaomiVacuumMiotDeviceMax extends Device {
 
             // consumables only if supported (prevents invalid_flow_card_id logs)
             if (this.deviceProperties.supports.consumables) {
-                this.vacuumConsumables(consumables);
+                // H40: never convert missing or failed brush/filter readings to
+                // zero and accidentally trigger the existing legacy alarms.
+                const validH40Readings = this._model !== H40.MODEL || H40.READINGS
+                    .filter((entry) => entry.mainPoll)
+                    .every((entry) => H40.readValue(result, entry) !== undefined);
+                if (validH40Readings) this.vacuumConsumables(consumables);
             }
             await this._updateConsumableLifeCapabilities(result);
 
@@ -2532,7 +2596,9 @@ class XiaomiVacuumMiotDeviceMax extends Device {
             const okStates = new Set(['Everything-is-ok', 'OK', 'OK / Busy']);
             if (stateKey === 'cleaning' && okStates.has(err)) safeError = 'OK - Working';
 
-            await this.updateCapabilityValue('vacuum_xiaomi_status', safeError);
+            // Translate only the display sensor; keep the settings and explicit Flow tokens stable.
+            const displayError = this._model === H40.MODEL ? H40.translateStatus(this.homey, safeError) : safeError;
+            await this.updateCapabilityValue('vacuum_xiaomi_status', displayError);
             if (this.getSetting('error') !== err) {
                 await this.setSettings({ error: err }).catch(() => {});
                 if ((device_fault || m40FaultStatus) && err !== 'Everything-is-ok') {

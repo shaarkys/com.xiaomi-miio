@@ -419,7 +419,7 @@ test('a failed unavailable update logs its safe cause without blocking the recon
     assert.ok(errors.some(([message]) => String(message).includes('Homey unavailable update failed') && String(message).includes('EHOMEY')));
 });
 
-test('all property read/write call sites use retries two while action retries remain bounded', () => {
+test('main property reads/writes use retries two while optional reads and action retries remain bounded', () => {
     const source = fs.readFileSync(require.resolve('../drivers/vacuum_xiaomi_vacuum_max/device.js'), 'utf8');
     const lines = source.split(/\r?\n/);
     const propertyWriteLines = lines.filter((line) => /(?:args\.device|this)\.callVacuumSetProperties\(/.test(line));
@@ -431,9 +431,9 @@ test('all property read/write call sites use retries two while action retries re
 
     assert.equal(propertyWriteLines.length, 6);
     assert.ok(propertyWriteLines.every((line) => line.includes('{ retries: 2 }')));
-    assert.equal(propertyReadLines.length, 6, 'main, polling-room, cleaning-refresh, candidate, diagnostic, and optional mop reads must use the queue');
-    assert.equal(propertyReadLines.filter((line) => line.includes('{ retries: 1 }')).length, 1, 'only the optional mop read uses a single retry');
-    assert.ok(propertyReadLines.filter((line) => !line.includes('get_mop_life_level')).every((line) => line.includes('{ retries: 2 }')));
+    assert.equal(propertyReadLines.length, 7, 'all main and optional reads, including H40 maintenance, must use the queue');
+    assert.equal(propertyReadLines.filter((line) => line.includes('{ retries: 1 }')).length, 2, 'only optional mop and H40 maintenance reads use a single retry');
+    assert.ok(propertyReadLines.filter((line) => !line.includes('get_mop_life_level') && !line.includes('[{ did, siid, piid }]')).every((line) => line.includes('{ retries: 2 }')));
     assert.equal(actionRetries.length, 8);
     assert.equal(actionRetries.filter((retries) => retries === 1).length, 7);
     assert.equal(actionRetries.filter((retries) => retries === 3).length, 1);

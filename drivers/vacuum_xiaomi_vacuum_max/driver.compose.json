@@ -38,7 +38,17 @@
     "alarm_filter_work_time",
     "vacuum_xiaomi_mop_life_level",
     "vacuum_xiaomi_dust_bag_left_level",
-    "alarm_water_shortage"
+    "alarm_water_shortage",
+    "measure_vacuum_main_brush_life",
+    "measure_vacuum_side_brush_life",
+    "measure_vacuum_filter_life",
+    "measure_vacuum_main_brush_hours",
+    "measure_vacuum_side_brush_hours",
+    "measure_vacuum_filter_hours",
+    "measure_vacuum_dust_bag_hours",
+    "measure_vacuum_mop_hours",
+    "alarm_vacuum_dust_bag",
+    "alarm_vacuum_mop"
   ],
   "energy": {
     "batteries": [

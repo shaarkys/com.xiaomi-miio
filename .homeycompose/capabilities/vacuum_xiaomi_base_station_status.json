@@ -1,7 +1,8 @@
 {
   "type": "string",
   "title": {
-    "en": "Base station status"
+    "en": "Base station status",
+    "nl": "Basisstation"
   },
   "getable": true,
   "setable": false,

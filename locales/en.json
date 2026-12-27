@@ -21,5 +21,18 @@
     "unreachable": "Device is unreachable: ",
     "noupdates": "Device has not received any updates yet",
     "restarting": "Gateway is restarting"
+  },
+  "h40": {
+    "status": {
+      "everything_ok": "Everything-is-ok",
+      "ok": "OK",
+      "busy": "OK / Busy",
+      "working": "OK - Working",
+      "idle": "Idle",
+      "drying": "Drying",
+      "dust_collection": "Dust collection",
+      "mop_washing": "Mop washing",
+      "unknown_error": "Unknown Error"
+    }
   }
 }

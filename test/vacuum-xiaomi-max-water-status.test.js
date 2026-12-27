@@ -59,7 +59,7 @@ function createDevice(model = 'xiaomi.vacuum.d109gl') {
         assert.equal(errors.length, expectedErrorCount);
         if (mop instanceof Error) assert.match(errors.at(-1)[0], /Optional mop life read failed/);
     };
-    return { capabilities, settings, events, poll };
+    return { capabilities, settings, events, poll, device };
 }
 
 test('replays Living Room refill: paused, washing, then cleaning with retained 210030', async () => {
@@ -196,4 +196,18 @@ test('Robot Vacuum 5 Pro ignores detergent reminder for water alarm and publishe
     await poll({ fault: 210030, detergent: true, mop: { code: 0, value: 101 } });
     assert.equal(capabilities.alarm_water_shortage, true, 'a water fault must still raise the alarm');
     assert.equal(capabilities.vacuum_xiaomi_mop_life_level, 83, 'out-of-range percentages must be ignored');
+});
+
+test('H40 translates display status after a poll but retains diagnostic settings and Flow payloads', async () => {
+    const { capabilities, settings, events, poll, device } = createDevice('xiaomi.vacuum.ov51gl');
+    const nl = require('../locales/nl.json');
+    device.homey.__ = (key) => key.split('.').reduce((value, part) => value && value[part], nl) || key;
+    await poll({ status: 2, fault: 100010 });
+    assert.equal(capabilities.vacuum_xiaomi_status, 'Alles in orde');
+    assert.equal(capabilities.vacuum_xiaomi_base_station_status, 'Stand-by');
+    assert.equal(settings.error, 'Everything-is-ok');
+    await poll({ status: 2, fault: 100008 });
+    assert.equal(capabilities.vacuum_xiaomi_status, 'Bezig');
+    assert.equal(settings.error, 'OK / Busy');
+    assert.ok(events.some(({ id, tokens }) => id === 'statusVacuum' && tokens.status === 'OK / Busy'));
 });
