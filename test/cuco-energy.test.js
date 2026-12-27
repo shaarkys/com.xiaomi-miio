@@ -44,7 +44,7 @@ function fixture(t, enabled = true, kWh = 0, store = { model: 'cuco.plug.v2eur' 
   d.error = () => {};
   const ready = d.onInit().then(() => d.startCapabilityListeners());
   return {
-    d, state, store, writes,
+    d, state, store, writes, settings,
     async toggle(value) {
       await ready;
       const newSettings = { ...settings, integratedEnergy: value };
@@ -59,6 +59,52 @@ function fixture(t, enabled = true, kWh = 0, store = { model: 'cuco.plug.v2eur' 
     },
   };
 }
+
+test('a shorter polling interval takes effect before Homey commits settings', async t => {
+  const f = fixture(t);
+  await f.poll(0);
+  const active = new Set();
+  f.d.homey.setInterval = (callback, ms) => {
+    const timer = { callback, ms };
+    active.add(timer);
+    return timer;
+  };
+  f.d.homey.clearInterval = timer => active.delete(timer);
+  f.d.log = () => {};
+  f.d.getName = () => 'plug';
+  f.d.util.getRandomTimeout = () => 0;
+  await f.d.pollDevice();
+  assert.equal(f.d.pollingInterval.ms, 60000);
+  const newSettings = { ...f.settings, polling: 15 };
+  await f.d.onSettings({ oldSettings: f.settings, newSettings, changedKeys: ['polling'] });
+  Object.assign(f.settings, newSettings);
+  assert.equal(f.d.pollingInterval.ms, 15000);
+  assert.deepEqual([...active].map(timer => timer.ms).sort((a, b) => a - b), [15000, 3600000]);
+  // The new sample starts a fresh interval. The old sample must not count.
+  for (let i = 0; i <= 240; i++) await f.poll(15000 + i * f.d.pollingInterval.ms, 60);
+  assert.equal(f.state.meter_power, 0.06);
+  assert.equal(f.store[key], 60 * 3600000);
+});
+
+test('paused polls retry a saved total after a failed publish, including after restart', async t => {
+  const f = fixture(t);
+  await f.poll(0);
+  const publish = f.d.setCapabilityValue;
+  f.d.setCapabilityValue = async (id, value) => {
+    if (id === 'meter_power') throw Error('publish');
+    return publish(id, value);
+  };
+  await f.poll(60000);
+  await f.toggle(false);
+  assert.equal(f.store[key], 3600000);
+  assert.equal(f.state.meter_power, 0);
+  const restarted = fixture(t, false, f.state.meter_power, f.store);
+  await restarted.poll(120000, 120);
+  await restarted.poll(180000, 120);
+  assert.deepEqual(restarted.writes, [.001]);
+  assert.equal(restarted.state.measure_power, 120);
+  assert.equal(restarted.store[key], 3600000);
+});
 
 test('native polls and events work by default and on other models', async t => {
   const groups = require('../drivers/plug_cuco_plug/driver.settings.compose.json');

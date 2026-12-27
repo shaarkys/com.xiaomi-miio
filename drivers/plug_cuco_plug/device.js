@@ -72,11 +72,6 @@ class CucoPlugDevice extends Device {
       if (!this.hasCapability('meter_power')) throw new Error('Energy estimation requires the energy meter capability.');
     }
 
-    if (changedKeys.includes("address") || changedKeys.includes("token") || changedKeys.includes("polling")) {
-      this.invalidateEnergySample();
-      this.refreshDevice();
-    }
-
     if (changedKeys.includes("led")) {
       const led = await this.miio.call("set_properties", [{ siid: this.deviceProperties.set_properties.light.siid, piid: this.deviceProperties.set_properties.light.piid, value: newSettings.led ? 2 : 0 }], { retries: 1 });
     }
@@ -93,6 +88,19 @@ class CucoPlugDevice extends Device {
         }
         this.invalidateEnergySample();
       });
+    }
+    if (changedKeys.includes("address") || changedKeys.includes("token") || changedKeys.includes("polling")) {
+      this.invalidateEnergySample();
+      await this.refreshDevice();
+      // refreshDevice schedules the hourly reconnect. Replace the active poll timer now.
+      if (changedKeys.includes('polling') && this.miio && this.pollingInterval != null && !this._wifiStopped) {
+        this._connectionPolling = newSettings.polling;
+        try {
+          await this.pollDevice();
+        } finally {
+          this._connectionPolling = undefined;
+        }
+      }
     }
     return Promise.resolve(true);
   }
@@ -133,12 +141,17 @@ class CucoPlugDevice extends Device {
     return Number.isFinite(kWh) && kWh > 0 ? kWh * 1000 * WATT_MS_PER_WH : 0;
   }
 
-  async integrateEnergy(watts, at, connection, current) {
-    if (!current() || !this.getSetting('integratedEnergy')) return;
+  async syncEnergy(watts, at, connection, current) {
+    if (!current()) return;
+    const stored = this.getStoreValue(ENERGY_STORE);
+    // A previous save may have succeeded even if publishing to Homey failed.
+    if (at === null || !this.getSetting('integratedEnergy')) {
+      if (Number.isFinite(stored)) await this.publishEnergy(stored);
+      return;
+    }
     const previous = this.energySample;
     if (previous && at <= previous.at) return;
     this.energySample = null;
-    const stored = this.getStoreValue(ENERGY_STORE);
     let total = Math.max(Number.isFinite(stored) ? stored : 0, this.energyBaseline());
     const maxGap = 2000 * (this.getSetting('polling') || 60);
     if (watts !== null && previous?.connection === connection && at - previous.at <= maxGap) {
@@ -148,6 +161,10 @@ class CucoPlugDevice extends Device {
     if (total !== stored) await this.setStoreValue(ENERGY_STORE, total);
     if (!current()) return;
     if (watts !== null) this.energySample = { watts, at, connection };
+    await this.publishEnergy(total);
+  }
+
+  async publishEnergy(total) {
     const kWh = Math.floor(total / WATT_MS_PER_WH) / 1000;
     if (kWh > (this.getCapabilityValue('meter_power') ?? -1)) {
       await this.setCapabilityValue('meter_power', kWh);
@@ -192,10 +209,8 @@ class CucoPlugDevice extends Device {
         const value = measure_power?.value;
         const watts = Number.isInteger(value) && value >= 0 && value <= 5000 ? value : null;
         if (watts !== null) await this.updateCapabilityValue("measure_power", watts);
-        if (estimate) {
-          await this.queueMeter(() => this.integrateEnergy(watts, at, connection, current))
-            .catch(error => this.error('Could not save or publish estimated energy', error));
-        }
+        await this.queueMeter(() => this.syncEnergy(watts, at, connection, current))
+          .catch(error => this.error('Could not save or publish estimated energy', error));
       } else {
         await this.updateCapabilityValue("meter_power", read('meter_power').value / 1000);
         if (!current()) return;
@@ -210,6 +225,7 @@ class CucoPlugDevice extends Device {
       if (!current()) return;
       this.energySample = null;
       this.homey.clearInterval(this.pollingInterval);
+      this.pollingInterval = null;
 
       if (this.getAvailable()) {
         this.setUnavailable(this.homey.__('device.unreachable') + error.message).catch(error => { this.error(error) });
