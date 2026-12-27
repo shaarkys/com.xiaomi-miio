@@ -7,7 +7,7 @@ const { openIsolatedMiioTransport } = require('../../lib/isolated-miio');
 const Util = require('../../lib/util.js');
 const { diagnoseConnection, validConnectionInput, connectionIssue } = require('../../lib/connection-diagnostic.js');
 const M40 = require('../../lib/vacuum-xiaomi-m40.js');
-const H40 = require('../../lib/vacuum-xiaomi-h40.js');
+const Maintenance = require('../../lib/vacuum-xiaomi-maintenance.js');
 const { parseMapId, propertyValue, parseMapCatalog } = require('../../lib/saved-vacuum-maps.js');
 
 /* supported devices */
@@ -1945,7 +1945,7 @@ class XiaomiVacuumMiotDeviceMax extends Device {
     }
 
     async _migrateConsumableLifeCapabilities() {
-        const capabilities = this._model === H40.MODEL ? H40.CAPABILITIES
+        const capabilities = Maintenance.supports(this._model) ? Maintenance.CAPABILITIES
             : this._model === 'xiaomi.vacuum.ov21gl' ? OV21GL_CONSUMABLE_LIFE_CAPABILITIES : [];
 
         for (const capability of capabilities) {
@@ -1960,50 +1960,53 @@ class XiaomiVacuumMiotDeviceMax extends Device {
         }
     }
 
-    async _updateH40Maintenance(result) {
+    async _updateMaintenance(result) {
         const connection = this.miio;
+        const model = this._model;
+        const polled = this.deviceProperties.get_properties;
         let optionalReadFailed = false;
-        for (const definition of H40.READINGS) {
-            if (this.miio !== connection || this._model !== H40.MODEL) return;
-            const { capability, label, siid, piid, did, mainPoll, legacyAlarm, flowKey } = definition;
+        for (const definition of Maintenance.READINGS) {
+            if (this.miio !== connection || this._model !== model) return;
+            const { capability, label, siid, piid, did, legacyAlarm, flowKey } = definition;
             const alarm = definition.alarm || legacyAlarm;
             if (!this.hasCapability(capability) && !(alarm && this.hasCapability(alarm))) continue;
             let readings = result;
-            if (!mainPoll) {
+            // Some models already read the dust bag in the main poll.
+            if (!polled.some((entry) => entry.siid === siid && entry.piid === piid)) {
                 if (optionalReadFailed) continue;
                 try {
-                    // The seven extra readings are optional; single-property reads
+                    // The extra readings are optional; single-property reads
                     // match the verified hardware requests and avoid large batches.
                     readings = await this.callVacuumGetProperties([{ did, siid, piid }], { retries: 1 });
                 } catch (error) {
-                    if (!this._h40MaintenanceReadFailureLogged) {
-                        this.error(`[H40] Optional maintenance read failed: ${this._getSafeErrorDetails(error)}; keeping previous values.`);
-                        this._h40MaintenanceReadFailureLogged = true;
+                    if (!this._maintenanceReadFailureLogged) {
+                        this.error(`[MAINTENANCE] Optional maintenance read failed: ${this._getSafeErrorDetails(error)}; keeping previous values.`);
+                        this._maintenanceReadFailureLogged = true;
                     }
                     optionalReadFailed = true;
                     continue;
                 }
             }
-            if (this.miio !== connection || this._model !== H40.MODEL) return;
-            const value = H40.readValue(readings, definition);
+            if (this.miio !== connection || this._model !== model) return;
+            const value = Maintenance.readValue(readings, definition);
             if (value === undefined) continue;
             try {
                 if (this.hasCapability(capability) && value !== this.getCapabilityValue(capability)) {
                     await this.setCapabilityValue(capability, value);
                 }
             } catch (error) {
-                this.error(`[H40] Failed to update ${capability}: ${this._getSafeErrorDetails(error)}.`);
+                this.error(`[MAINTENANCE] Failed to update ${capability}: ${this._getSafeErrorDetails(error)}.`);
             }
             if (alarm && this.hasCapability(alarm)) {
-                if (this.miio !== connection || this._model !== H40.MODEL) return;
-                await this._updateH40MaintenanceAlarm({ alarm, label, legacyAlarm, flowKey }, value);
+                if (this.miio !== connection || this._model !== model) return;
+                await this._updateMaintenanceAlarm({ alarm, label, legacyAlarm, flowKey }, value);
             }
         }
-        if (!optionalReadFailed) this._h40MaintenanceReadFailureLogged = false;
+        if (!optionalReadFailed) this._maintenanceReadFailureLogged = false;
     }
 
-    async _updateH40MaintenanceAlarm({ alarm, label, legacyAlarm, flowKey }, value) {
-        if (this._model !== H40.MODEL || !this.hasCapability(alarm)) return;
+    async _updateMaintenanceAlarm({ alarm, label, legacyAlarm, flowKey }, value) {
+        if (!Maintenance.supports(this._model) || !this.hasCapability(alarm)) return;
         const threshold = this.getSetting('alarm_threshold');
         const limit = Number.isFinite(threshold) && threshold >= 1 && threshold <= 90 ? threshold : 20;
         const previous = this.getCapabilityValue(alarm);
@@ -2013,7 +2016,7 @@ class XiaomiVacuumMiotDeviceMax extends Device {
         try {
             await this.setCapabilityValue(alarm, active);
         } catch (error) {
-            this.error(`[H40] Failed to update ${alarm}: ${this._getSafeErrorDetails(error)}.`);
+            this.error(`[MAINTENANCE] Failed to update ${alarm}: ${this._getSafeErrorDetails(error)}.`);
             return;
         }
 
@@ -2022,7 +2025,7 @@ class XiaomiVacuumMiotDeviceMax extends Device {
             try {
                 await this.homey.flow.getDeviceTriggerCard('alertVacuum').trigger(this, { consumable: label, value: value + '%' });
             } catch (error) {
-                this.error(`[H40] Failed to trigger alertVacuum: ${this._getSafeErrorDetails(error)}.`);
+                this.error(`[MAINTENANCE] Failed to trigger alertVacuum: ${this._getSafeErrorDetails(error)}.`);
             }
         }
         // An unknown initial state is not a transition. Never emit a duplicate
@@ -2032,13 +2035,13 @@ class XiaomiVacuumMiotDeviceMax extends Device {
         try {
             await this.homey.flow.getDeviceTriggerCard(cardId).trigger(this, { remaining_percent: value });
         } catch (error) {
-            this.error(`[H40] Failed to trigger ${cardId}: ${this._getSafeErrorDetails(error)}.`);
+            this.error(`[MAINTENANCE] Failed to trigger ${cardId}: ${this._getSafeErrorDetails(error)}.`);
         }
     }
 
     async _updateConsumableLifeCapabilities(result) {
-        if (this._model === H40.MODEL) {
-            await this._updateH40Maintenance(result);
+        if (Maintenance.supports(this._model)) {
+            await this._updateMaintenance(result);
             return;
         }
         for (const { supported, property, capability } of [
@@ -2126,9 +2129,9 @@ class XiaomiVacuumMiotDeviceMax extends Device {
                 await this.updateCapabilityValue('vacuum_xiaomi_carpet_mode_max', this._carpetModeState);
             }
 
-            // H40 retains its last valid alarms across restarts so startup
+            // Models with maintenance Flows retain their last valid alarms so startup
             // cannot generate a spurious maintenance transition.
-            if (knownModel && this.deviceProperties.supports.consumables && this._model !== H40.MODEL) {
+            if (knownModel && this.deviceProperties.supports.consumables && !Maintenance.supports(this._model)) {
                 this.updateCapabilityValue('alarm_main_brush_work_time', false);
                 this.updateCapabilityValue('alarm_side_brush_work_time', false);
                 this.updateCapabilityValue('alarm_filter_work_time', false);
@@ -2641,13 +2644,14 @@ class XiaomiVacuumMiotDeviceMax extends Device {
 
             // consumables only if supported (prevents invalid_flow_card_id logs)
             if (this.deviceProperties.supports.consumables) {
-                // H40: never convert missing or failed brush/filter readings to
-                // zero and accidentally trigger the existing legacy alarms.
-                const validH40Readings = this._model !== H40.MODEL || H40.READINGS
-                    .filter((entry) => entry.mainPoll)
-                    .every((entry) => H40.readValue(result, entry) !== undefined);
-                if (validH40Readings) {
-                    if (this._model === H40.MODEL) await this.vacuumConsumables(consumables);
+                // Maintenance models: never store missing or failed brush/filter
+                // readings as zero in the settings and Flow tokens.
+                const maintenanceModel = Maintenance.supports(this._model);
+                const validReadings = !maintenanceModel || Maintenance.READINGS
+                    .filter((entry) => entry.legacyAlarm)
+                    .every((entry) => Maintenance.readValue(result, entry) !== undefined);
+                if (validReadings) {
+                    if (maintenanceModel) await this.vacuumConsumables(consumables);
                     else this.vacuumConsumables(consumables);
                 }
             }
@@ -2828,12 +2832,12 @@ class XiaomiVacuumMiotDeviceMax extends Device {
                         await this.setSettings({ main_brush_work_time: str });
                         if (this.main_brush_lifetime_token) await this.main_brush_lifetime_token.setValue(main_val);
                     }
-                    if (this._model !== H40.MODEL && main_val < this.getSetting('alarm_threshold') && !this.getCapabilityValue('alarm_main_brush_work_time')) {
+                    if (!Maintenance.supports(this._model) && main_val < this.getSetting('alarm_threshold') && !this.getCapabilityValue('alarm_main_brush_work_time')) {
                         await this.updateCapabilityValue('alarm_main_brush_work_time', true);
                         try {
                             await this.homey.flow.getDeviceTriggerCard('alertVacuum').trigger(this, { consumable: 'Main Brush', value: str });
                         } catch (_) {}
-                    } else if (this._model !== H40.MODEL && main_val > this.getSetting('alarm_threshold') && this.getCapabilityValue('alarm_main_brush_work_time')) {
+                    } else if (!Maintenance.supports(this._model) && main_val > this.getSetting('alarm_threshold') && this.getCapabilityValue('alarm_main_brush_work_time')) {
                         this.updateCapabilityValue('alarm_main_brush_work_time', false);
                     }
                 }
@@ -2845,12 +2849,12 @@ class XiaomiVacuumMiotDeviceMax extends Device {
                         await this.setSettings({ side_brush_work_time: str });
                         if (this.side_brush_lifetime_token) await this.side_brush_lifetime_token.setValue(side_val);
                     }
-                    if (this._model !== H40.MODEL && side_val < this.getSetting('alarm_threshold') && !this.getCapabilityValue('alarm_side_brush_work_time')) {
+                    if (!Maintenance.supports(this._model) && side_val < this.getSetting('alarm_threshold') && !this.getCapabilityValue('alarm_side_brush_work_time')) {
                         await this.updateCapabilityValue('alarm_side_brush_work_time', true);
                         try {
                             await this.homey.flow.getDeviceTriggerCard('alertVacuum').trigger(this, { consumable: 'Side Brush', value: str });
                         } catch (_) {}
-                    } else if (this._model !== H40.MODEL && side_val > this.getSetting('alarm_threshold') && this.getCapabilityValue('alarm_side_brush_work_time')) {
+                    } else if (!Maintenance.supports(this._model) && side_val > this.getSetting('alarm_threshold') && this.getCapabilityValue('alarm_side_brush_work_time')) {
                         this.updateCapabilityValue('alarm_side_brush_work_time', false);
                     }
                 }
@@ -2862,12 +2866,12 @@ class XiaomiVacuumMiotDeviceMax extends Device {
                         await this.setSettings({ filter_work_time: str });
                         if (this.filter_lifetime_token) await this.filter_lifetime_token.setValue(filter_val);
                     }
-                    if (this._model !== H40.MODEL && filter_val < this.getSetting('alarm_threshold') && !this.getCapabilityValue('alarm_filter_work_time')) {
+                    if (!Maintenance.supports(this._model) && filter_val < this.getSetting('alarm_threshold') && !this.getCapabilityValue('alarm_filter_work_time')) {
                         await this.updateCapabilityValue('alarm_filter_work_time', true);
                         try {
                             await this.homey.flow.getDeviceTriggerCard('alertVacuum').trigger(this, { consumable: 'Filter', value: str });
                         } catch (_) {}
-                    } else if (this._model !== H40.MODEL && filter_val > this.getSetting('alarm_threshold') && this.getCapabilityValue('alarm_filter_work_time')) {
+                    } else if (!Maintenance.supports(this._model) && filter_val > this.getSetting('alarm_threshold') && this.getCapabilityValue('alarm_filter_work_time')) {
                         this.updateCapabilityValue('alarm_filter_work_time', false);
                     }
                 }

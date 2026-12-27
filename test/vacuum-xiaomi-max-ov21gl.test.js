@@ -29,7 +29,7 @@ test('Robot Vacuum 5 Pro pairs by name and uses its published MIoT controls', ()
     const driver = Object.create(VacuumDriver.prototype);
     driver.manifest = { capabilities: ['onoff', 'vacuum_xiaomi_base_station_status', 'vacuum_xiaomi_mop_life_level', 'vacuum_xiaomi_dust_bag_left_level'] };
     assert.deepEqual(driver.getPairingCapabilities(MODEL), driver.manifest.capabilities);
-    assert.deepEqual(driver.getPairingCapabilities('xiaomi.vacuum.ov43gb'), ['onoff', 'vacuum_xiaomi_base_station_status']);
+    assert.deepEqual(driver.getPairingCapabilities('xiaomi.vacuum.c102gl'), ['onoff', 'vacuum_xiaomi_base_station_status']);
     assert.deepEqual(driver.getPairingCapabilities('xiaomi.vacuum.c108'), ['onoff']);
 
     const device = createDevice();

@@ -183,10 +183,11 @@ test('pairing adds the base-station capability only for the exact supported mode
 });
 
 test('onInit migrates the base-station capability idempotently and preserves initialization after a migration failure', async () => {
+    const Maintenance = require('../lib/vacuum-xiaomi-maintenance.js');
     const migrated = createOnInitDevice('xiaomi.vacuum.d102gl');
     await migrated.device.onInit();
     await migrated.device.onInit();
-    assert.deepEqual(migrated.added, [BASE_STATION_STATUS_CAPABILITY]);
+    assert.deepEqual(migrated.added, [BASE_STATION_STATUS_CAPABILITY, ...Maintenance.CAPABILITIES]);
     assert.ok(migrated.capabilities.has(BASE_STATION_STATUS_CAPABILITY));
     assert.ok(migrated.logs.some((args) => args.join(' ').includes('Adding base-station status capability')));
     assert.ok(migrated.logs.some((args) => args.join(' ').includes('Added base-station status capability')));
@@ -206,9 +207,8 @@ test('onInit migrates the base-station capability idempotently and preserves ini
 
     const failed = createOnInitDevice('xiaomi.vacuum.ov51gl', { failBaseStationMigration: true });
     await failed.device.onInit();
-    const H40 = require('../lib/vacuum-xiaomi-h40.js');
-    assert.deepEqual(failed.added, [BASE_STATION_STATUS_CAPABILITY, ...H40.CAPABILITIES]);
-    assert.ok(H40.CAPABILITIES.every((cap) => failed.capabilities.has(cap)), 'a failed base-station migration must not prevent H40 maintenance migration');
+    assert.deepEqual(failed.added, [BASE_STATION_STATUS_CAPABILITY, ...Maintenance.CAPABILITIES]);
+    assert.ok(Maintenance.CAPABILITIES.every((cap) => failed.capabilities.has(cap)), 'a failed base-station migration must not prevent H40 maintenance migration');
     assert.ok(failed.errors.some((args) => args.join(' ').includes('base station migration failed')));
     assert.equal(typeof failed.flow.actionListeners.base_station_control, 'function', 'the failed migration must not stop later initialization');
 
@@ -447,15 +447,17 @@ test('legacy unknown model keeps capabilities and gains X20+ base-station status
     assert.deepEqual(removed, []);
 });
 
-test('H40 initialization does not reset persisted maintenance alarms; other models retain legacy initialization', async () => {
+test('maintenance models do not reset persisted maintenance alarms; other models retain legacy initialization', async () => {
     const alarmIds = ['alarm_main_brush_work_time', 'alarm_side_brush_work_time', 'alarm_filter_work_time', 'alarm_vacuum_dust_bag', 'alarm_vacuum_mop'];
-    const h40 = createOnInitDevice('xiaomi.vacuum.ov51gl');
-    const h40Writes = [];
-    h40.device.updateCapabilityValue = async (id, value) => h40Writes.push([id, value]);
-    await h40.device.onInit();
-    await h40.device.onInit();
-    assert.deepEqual(h40Writes.filter(([id]) => alarmIds.includes(id)), []);
-    const legacy = createOnInitDevice('xiaomi.vacuum.d102gl');
+    for (const model of ['xiaomi.vacuum.ov51gl', 'xiaomi.vacuum.d109gl', 'xiaomi.vacuum.d102gl', 'xiaomi.vacuum.ov43gb']) {
+        const { device } = createOnInitDevice(model);
+        const writes = [];
+        device.updateCapabilityValue = async (id, value) => writes.push([id, value]);
+        await device.onInit();
+        await device.onInit();
+        assert.deepEqual(writes.filter(([id]) => alarmIds.includes(id)), [], model);
+    }
+    const legacy = createOnInitDevice('xiaomi.vacuum.ov71gl');
     const legacyWrites = [];
     legacy.device.updateCapabilityValue = async (id, value) => legacyWrites.push([id, value]);
     await legacy.device.onInit();

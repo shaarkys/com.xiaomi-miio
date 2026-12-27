@@ -229,3 +229,20 @@ test('H40 publishes faults before optional maintenance reads and nothing after t
     assert.deepEqual(capabilities, {});
     assert.equal(events.filter(({ id }) => id === 'statusVacuum').length, 1);
 });
+
+test('maintenance models skip brush/filter settings and tokens when a reading is missing', async () => {
+    for (const model of ['xiaomi.vacuum.ov51gl', 'xiaomi.vacuum.d109gl', 'xiaomi.vacuum.d102gl', 'xiaomi.vacuum.ov43gb']) {
+        const { device } = createDevice(model);
+        const stored = [];
+        device.vacuumConsumables = async ([values]) => stored.push(values);
+        let readings = [[12, 40], [13, 50]];
+        device.callVacuumGetProperties = async (requested) => (requested === device.deviceProperties.get_properties
+            ? [[2, 2, 2], [2, 3, 0], ...readings.map(([siid, value]) => [siid, 1, value])].map(([siid, piid, value]) => ({ siid, piid, code: 0, value }))
+            : []);
+        await device.retrieveDeviceData();
+        assert.deepEqual(stored, [], model);
+        readings = [...readings, [14, 60]];
+        await device.retrieveDeviceData();
+        assert.deepEqual(stored, [{ main_brush_work_time: 40, side_brush_work_time: 50, filter_work_time: 60 }], model);
+    }
+});

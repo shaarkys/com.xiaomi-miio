@@ -2,7 +2,7 @@
 
 const Driver = require('../wifi_driver.js');
 const mapping = require('./models.js');
-const H40 = require('../../lib/vacuum-xiaomi-h40.js');
+const Maintenance = require('../../lib/vacuum-xiaomi-maintenance.js');
 
 const BASE_STATION_STATUS_CAPABILITY = 'vacuum_xiaomi_base_station_status';
 const OV21GL_CONSUMABLE_LIFE_CAPABILITIES = Object.freeze([
@@ -30,11 +30,11 @@ class XiaomiVacuumMiotDriver extends Driver {
 
         const capabilities = manifestCapabilities.filter((capability) =>
             (capability !== BASE_STATION_STATUS_CAPABILITY || BASE_STATION_STATUS_MODELS.includes(model))
-            && (!OV21GL_CONSUMABLE_LIFE_CAPABILITIES.includes(capability) || model === 'xiaomi.vacuum.ov21gl' || model === H40.MODEL)
-            && (!H40.ONLY_H40_CAPABILITIES.includes(capability) || model === H40.MODEL)
+            && (!OV21GL_CONSUMABLE_LIFE_CAPABILITIES.includes(capability) || model === 'xiaomi.vacuum.ov21gl' || Maintenance.supports(model))
+            && (!Maintenance.MAINTENANCE_ONLY_CAPABILITIES.includes(capability) || Maintenance.supports(model))
             && (model !== 'xiaomi.vacuum.d110ch' || !['vacuum_xiaomi_path_mode_max', 'vacuum_xiaomi_carpet_mode_max'].includes(capability))
         );
-        return model === H40.MODEL ? H40.orderSensorCapabilities(capabilities) : capabilities;
+        return Maintenance.supports(model) ? Maintenance.orderSensorCapabilities(capabilities) : capabilities;
     }
 }
 
