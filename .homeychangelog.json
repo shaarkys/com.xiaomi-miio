@@ -736,5 +736,8 @@
   },
   "3.5.66": {
     "en": "Added support for the EU Smartmi Smart Convector Heater 1S and humidity readings for both 1S variants."
+  },
+  "3.5.67": {
+    "en": "Improved Xiaomi vacuum pairing and X20+ connection reliability with clearer error messages, automatic model detection and smarter reconnection retries, while preserving existing devices and Flows."
   }
 }
