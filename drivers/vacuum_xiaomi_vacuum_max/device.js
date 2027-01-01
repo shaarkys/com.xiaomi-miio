@@ -649,6 +649,41 @@ properties.properties_ov21gl = {
     }
 };
 
+// Device initialization can run more than once. Homey shares these cards across
+// vacuums, so track each successful registration for the lifetime of its manager.
+const vacuumFlowListeners = new WeakMap();
+
+function registerFlowListenerOnce(flow, cardId, listener, { type = 'action', argument } = {}) {
+    let registered = vacuumFlowListeners.get(flow);
+    if (!registered) {
+        registered = new Set();
+        vacuumFlowListeners.set(flow, registered);
+    }
+    const key = `${type}:${cardId}:${argument || 'run'}`;
+    if (registered.has(key)) return;
+
+    const card = type === 'trigger' ? flow.getDeviceTriggerCard(cardId)
+        : type === 'condition' ? flow.getConditionCard(cardId) : flow.getActionCard(cardId);
+    if (argument) {
+        card.registerArgumentAutocompleteListener(argument, listener);
+    } else {
+        card.registerRunListener(listener);
+    }
+    registered.add(key);
+}
+
+function getCustomCleanupStartPlanId(plan) {
+    if (!plan || typeof plan !== 'object' || Array.isArray(plan)) return null;
+    const id = getCustomCleanupDiagnosticOwnDataValue(plan, 'id');
+    if (Number.isSafeInteger(id) && id >= 1 && id <= 0xFFFFFFFF) return id;
+    if (typeof id !== 'string' || !/^[1-9]\d{0,9}$/.test(id)) return null;
+
+    const numericId = Number(id);
+    return Number.isSafeInteger(numericId) && numericId >= 1 && numericId <= 0xFFFFFFFF && String(numericId) === id
+        ? numericId
+        : null;
+}
+
 class XiaomiVacuumMiotDeviceMax extends Device {
     getMiotProp(result, propName) {
         const propDef = this.deviceProperties.get_properties.find((p) => p.did === propName);
@@ -888,30 +923,24 @@ class XiaomiVacuumMiotDeviceMax extends Device {
         const isBaseStationStatusDevice = (device) => isSupportedBaseStationStatusModel(getDeviceModelIdentifier(device));
         const registerTrigger = (cardId, selector, isSupportedDevice) => {
             try {
-                const card = this.homey.flow.getDeviceTriggerCard(cardId);
-                if (card && typeof card.registerRunListener === 'function') {
-                    card.registerRunListener(async (args, state) => {
-                        const device = args && args.device;
-                        if (!device || !isSupportedDevice(device)) return false;
-                        const selected = this._coerceFiniteX20Number(args && args[selector]);
-                        const current = this._coerceFiniteX20Number(state && state[selector]);
-                        return selected !== null && current !== null && selected === current;
-                    });
-                }
+                registerFlowListenerOnce(this.homey.flow, cardId, async (args, state) => {
+                    const device = args && args.device;
+                    if (!device || !isSupportedDevice(device) || typeof device._coerceFiniteX20Number !== 'function') return false;
+                    const selected = device._coerceFiniteX20Number(args[selector]);
+                    const current = device._coerceFiniteX20Number(state && state[selector]);
+                    return selected !== null && current !== null && selected === current;
+                }, { type: 'trigger' });
             } catch (error) {
                 if (typeof this.error === 'function') this.error(`[FLOW] Failed to register ${cardId}`, error);
             }
         };
         const registerCondition = (cardId, selector, conditionMethod, isSupportedDevice) => {
             try {
-                const card = this.homey.flow.getConditionCard(cardId);
-                if (card && typeof card.registerRunListener === 'function') {
-                    card.registerRunListener(async (args) => {
-                        const device = args && args.device;
-                        if (!device || !isSupportedDevice(device) || typeof device[conditionMethod] !== 'function') return false;
-                        return device[conditionMethod](args[selector]);
-                    });
-                }
+                registerFlowListenerOnce(this.homey.flow, cardId, async (args) => {
+                    const device = args && args.device;
+                    if (!device || !isSupportedDevice(device) || typeof device[conditionMethod] !== 'function') return false;
+                    return device[conditionMethod](args[selector]);
+                }, { type: 'condition' });
             } catch (error) {
                 if (typeof this.error === 'function') this.error(`[FLOW] Failed to register ${cardId}`, error);
             }
@@ -926,9 +955,7 @@ class XiaomiVacuumMiotDeviceMax extends Device {
     _registerBaseStationControlFlowListener() {
         if (!this.homey || !this.homey.flow) return;
         try {
-            const card = this.homey.flow.getActionCard('base_station_control');
-            if (!card || typeof card.registerRunListener !== 'function') return;
-            card.registerRunListener(async (args) => {
+            registerFlowListenerOnce(this.homey.flow, 'base_station_control', async (args) => {
                 const target = args && args.device;
                 if (!target) throw new Error('A target vacuum device is required.');
 
@@ -956,7 +983,7 @@ class XiaomiVacuumMiotDeviceMax extends Device {
 
     _registerAdvancedRoomCleaningFlowListeners() {
         const register = (cardId, includeCleanTimes) => {
-            this.homey.flow.getActionCard(cardId).registerRunListener((args) => {
+            registerFlowListenerOnce(this.homey.flow, cardId, (args) => {
                 const target = args && args.device;
                 if (!target || typeof target._runAdvancedRoomCleaning !== 'function') {
                     return Promise.reject('Room cleaning is not supported by this device.');
@@ -1229,18 +1256,6 @@ class XiaomiVacuumMiotDeviceMax extends Device {
         return plans;
     }
 
-    _getCustomCleanupStartPlanId(plan) {
-        if (!plan || typeof plan !== 'object' || Array.isArray(plan)) return null;
-        const id = getCustomCleanupDiagnosticOwnDataValue(plan, 'id');
-        if (Number.isSafeInteger(id) && id >= 1 && id <= 0xFFFFFFFF) return id;
-        if (typeof id !== 'string' || !/^[1-9]\d{0,9}$/.test(id)) return null;
-
-        const numericId = Number(id);
-        return Number.isSafeInteger(numericId) && numericId >= 1 && numericId <= 0xFFFFFFFF && String(numericId) === id
-            ? numericId
-            : null;
-    }
-
     async _getCustomCleanupStartTargetModel(target) {
         const validModel = (model) => typeof model === 'string' && /^xiaomi\.vacuum\.[a-z0-9]{1,16}$/.test(model);
         try {
@@ -1288,9 +1303,6 @@ class XiaomiVacuumMiotDeviceMax extends Device {
     _registerCustomCleanupStartFlowListener() {
         if (!this.homey || !this.homey.flow) return;
         try {
-            const card = this.homey.flow.getActionCard('start_custom_cleanup_plan');
-            if (!card || typeof card.registerRunListener !== 'function' || typeof card.registerArgumentAutocompleteListener !== 'function') return;
-
             const validateTarget = async (args) => {
                 const target = args && args.device;
                 if (!target) throw new Error('A target vacuum device is required.');
@@ -1298,11 +1310,13 @@ class XiaomiVacuumMiotDeviceMax extends Device {
                 const connection = target.miio;
                 if (typeof target._queuePropertyOperation !== 'function'
                     || typeof target.callMiotGetProperties !== 'function'
+                    || typeof target._getCustomCleanupStartTargetModel !== 'function'
+                    || typeof target._getCustomCleanupStartSafeError !== 'function'
                     || typeof target._extractCustomCleanupPlans !== 'function') {
                     throw new Error('The target vacuum does not support Custom cleanup plans.');
                 }
 
-                const model = await this._getCustomCleanupStartTargetModel(target);
+                const model = await target._getCustomCleanupStartTargetModel(target);
                 if (target.miio !== connection) throw new Error('The target vacuum connection changed; try again.');
                 if (!model) throw new Error('Custom cleanup plans require a supported live vacuum model; the live model is unavailable.');
                 if (!isCustomCleanupDiagnosticModel(model)) {
@@ -1321,7 +1335,7 @@ class XiaomiVacuumMiotDeviceMax extends Device {
                     );
                     return target._extractCustomCleanupPlans(propertyResult);
                 } catch (error) {
-                    const safeError = this._getCustomCleanupStartSafeError(error);
+                    const safeError = target._getCustomCleanupStartSafeError(error);
                     try {
                         if (typeof target.error === 'function') target.error(`[CUSTOM_CLEANUP_START] Catalog refresh failed: ${safeError}`);
                     } catch (_) {}
@@ -1329,7 +1343,7 @@ class XiaomiVacuumMiotDeviceMax extends Device {
                 }
             };
 
-            card.registerArgumentAutocompleteListener('plan', async (query, args) => {
+            registerFlowListenerOnce(this.homey.flow, 'start_custom_cleanup_plan', async (query, args) => {
                 const { target, model, connection } = await validateTarget(args);
                 const plans = await target._queuePropertyOperation(() => readPlans(target, model, connection));
                 let normalizedQuery = typeof query === 'string' ? query.slice(0, 100).trim().toLowerCase() : '';
@@ -1355,10 +1369,10 @@ class XiaomiVacuumMiotDeviceMax extends Device {
                         name: plan.name,
                         description: `Plan ID ${plan.id}`
                     }));
-            });
+            }, { argument: 'plan' });
 
-            card.registerRunListener(async (args) => {
-                const planId = this._getCustomCleanupStartPlanId(args && args.plan);
+            registerFlowListenerOnce(this.homey.flow, 'start_custom_cleanup_plan', async (args) => {
+                const planId = getCustomCleanupStartPlanId(args && args.plan);
                 if (planId === null) throw new Error('Select a valid Custom cleanup plan from the Flow card.');
 
                 const { target, model, connection } = await validateTarget(args);
@@ -1386,7 +1400,7 @@ class XiaomiVacuumMiotDeviceMax extends Device {
                         }
                         return result;
                     } catch (error) {
-                        const safeError = this._getCustomCleanupStartSafeError(error);
+                        const safeError = target._getCustomCleanupStartSafeError(error);
                         try {
                             if (typeof target.error === 'function') target.error(`[CUSTOM_CLEANUP_START] Action failed for plan ID ${planId}: ${safeError}`);
                         } catch (_) {}
@@ -1403,10 +1417,7 @@ class XiaomiVacuumMiotDeviceMax extends Device {
     _registerCustomCleanupDiagnosticFlowListener() {
         if (!this.homey || !this.homey.flow) return;
         try {
-            const card = this.homey.flow.getActionCard('diagnose_custom_cleanup_plans');
-            if (!card || typeof card.registerRunListener !== 'function') return;
-
-            card.registerRunListener(async (args) => {
+            registerFlowListenerOnce(this.homey.flow, 'diagnose_custom_cleanup_plans', async (args) => {
                 const target = args && args.device;
                 if (!target) throw new Error('A target vacuum device is required.');
 
@@ -1526,15 +1537,13 @@ class XiaomiVacuumMiotDeviceMax extends Device {
     _registerSavedMapFlowListeners() {
         if (!this.homey || !this.homey.flow) return;
         try {
-            this.homey.flow.getActionCard('discover_saved_vacuum_maps')
-                .registerRunListener(async ({ device }) => {
-                    if (!device || typeof device.discoverSavedVacuumMaps !== 'function') throw new Error('Select a supported vacuum.');
-                    await device.discoverSavedVacuumMaps();
-                    return true;
-                });
+            registerFlowListenerOnce(this.homey.flow, 'discover_saved_vacuum_maps', async ({ device }) => {
+                if (!device || typeof device.discoverSavedVacuumMaps !== 'function') throw new Error('Select a supported vacuum.');
+                await device.discoverSavedVacuumMaps();
+                return true;
+            });
 
-            const card = this.homey.flow.getActionCard('select_saved_vacuum_map');
-            card.registerArgumentAutocompleteListener('map', async (query, args) => {
+            registerFlowListenerOnce(this.homey.flow, 'select_saved_vacuum_map', async (query, args) => {
                 const target = args && args.device;
                 if (!target || typeof target.discoverSavedVacuumMaps !== 'function') throw new Error('Select a supported vacuum.');
                 const model = await target._getCustomCleanupStartTargetModel(target);
@@ -1548,8 +1557,8 @@ class XiaomiVacuumMiotDeviceMax extends Device {
                 const matches = selectable.filter((map) => !search || map.name.toLowerCase().includes(search) || String(map.id).includes(search));
                 return matches
                     .map((map) => ({ id: String(map.id), name: map.name, description: `Map ID ${map.id}` }));
-            });
-            card.registerRunListener(async (args) => {
+            }, { argument: 'map' });
+            registerFlowListenerOnce(this.homey.flow, 'select_saved_vacuum_map', async (args) => {
                 const target = args && args.device;
                 if (!target || typeof target.selectSavedVacuumMap !== 'function') throw new Error('Select a supported vacuum.');
                 return target.selectSavedVacuumMap(args.map && args.map.id);
@@ -2201,7 +2210,7 @@ class XiaomiVacuumMiotDeviceMax extends Device {
             this._registerAdvancedRoomCleaningFlowListeners();
 
             const registerVacuumAction = (cardId, capabilityId, argKey, supportKey) => {
-                this.homey.flow.getActionCard(cardId).registerRunListener(async (args) => {
+                registerFlowListenerOnce(this.homey.flow, cardId, async (args) => {
                     try {
                         const target = args.device;
                         if (!target || !target.deviceProperties || !target.deviceProperties.supports || !target.deviceProperties.supports[supportKey]) {

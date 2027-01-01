@@ -218,6 +218,86 @@ test('onInit migrates the base-station capability idempotently and preserves ini
     assert.ok(legacy.capabilities.has(BASE_STATION_STATUS_CAPABILITY));
 });
 
+function sharedVacuumFlow(failOnce) {
+    const listeners = new Map();
+    const attempts = [];
+    function register(key, listener) {
+        attempts.push(key);
+        if (key === failOnce) {
+            failOnce = null;
+            throw new Error('Temporary registration failure');
+        }
+        listeners.set(key, listener);
+    }
+    const card = type => id => ({
+        registerRunListener: listener => register(type + ':' + id, listener),
+        registerArgumentAutocompleteListener: (arg, listener) => register(type + ':' + id + ':' + arg, listener)
+    });
+    const flow = { getDeviceTriggerCard: card('trigger'), getConditionCard: card('condition'), getActionCard: card('action') };
+    return { flow, listeners, attempts };
+}
+
+test('two X20 Max devices share all 18 Flow listeners and keep distinct controls across reinitialization', async () => {
+    const { flow, attempts, listeners } = sharedVacuumFlow();
+    const first = createOnInitDevice('xiaomi.vacuum.d109gl').device;
+    const second = createOnInitDevice('xiaomi.vacuum.d109gl').device;
+    const controls = new Map();
+    for (const device of [first, second]) {
+        device.homey = { flow };
+        device.registerCapabilityListener = id => {
+            if (id === 'vacuum_xiaomi_water_level_max') controls.set(device, true);
+        };
+    }
+    await Promise.all([first.onInit(), second.onInit()]);
+    const original = new Map(listeners);
+    await first.onInit();
+    assert.equal(controls.size, 2);
+    assert.equal(attempts.length, 18);
+    assert.equal(listeners.size, 18);
+    assert.deepEqual(listeners, original);
+    const compose = require('../drivers/vacuum_xiaomi_vacuum_max/driver.flow.compose.json');
+    for (const action of compose.actions) {
+        assert.ok(listeners.has('action:' + (action.id || action.$extends[0])));
+    }
+    assert.ok(listeners.has('action:start_custom_cleanup_plan:plan'));
+    assert.ok(listeners.has('action:select_saved_vacuum_map:map'));
+    first._x20BaseStationMode = 0;
+    second._x20BaseStationMode = 1;
+    const condition = listeners.get('condition:x20_base_station_status_is');
+    assert.equal(await condition({ device: first, mode: '1' }), false);
+    assert.equal(await condition({ device: second, mode: '1' }), true);
+    first.triggerCapabilityListener = () => assert.fail('wrong vacuum');
+    second.triggerCapabilityListener = (id, value) => ({ id, value });
+    assert.deepEqual(await listeners.get('action:set_water_level')({ device: second, level: '2' }),
+        { id: 'vacuum_xiaomi_water_level_max', value: '2' });
+    second._getCustomCleanupStartTargetModel = async () => 'xiaomi.vacuum.d109gl';
+    second.discoverSavedVacuumMaps = async () => ({ entries: [{ id: 8 }], duplicateIds: [] });
+    second._getSavedMapSelectionEntry = (_, id) => ({ id, name: 'Bedroom' });
+    assert.deepEqual(await listeners.get('action:select_saved_vacuum_map:map')('', { device: second }),
+        [{ id: '8', name: 'Bedroom', description: 'Map ID 8' }]);
+
+    const restarted = sharedVacuumFlow();
+    second.homey = { flow: restarted.flow };
+    await second.onInit();
+    assert.deepEqual([...restarted.listeners.keys()].sort(), [...original.keys()].sort());
+});
+
+test('a later vacuum retries only the failed listener and keeps successful autocomplete registration', async () => {
+    const failed = 'action:start_custom_cleanup_plan';
+    const { flow, listeners, attempts } = sharedVacuumFlow(failed);
+    const first = createOnInitDevice('xiaomi.vacuum.d109gl');
+    const second = createOnInitDevice('xiaomi.vacuum.d102gl');
+    first.device.homey = second.device.homey = { flow };
+    await first.device.onInit();
+    assert.ok(first.errors.some(([message]) => message.includes('Failed to register start_custom_cleanup_plan')));
+    assert.equal(listeners.has(failed), false);
+    await second.device.onInit();
+    assert.equal(listeners.size, 18);
+    assert.equal(attempts.length, 19);
+    assert.equal(attempts.filter(key => key === failed).length, 2);
+    assert.equal(attempts.filter(key => key === failed + ':plan').length, 1);
+});
+
 test('base-station Flow Compose preserves legacy contracts while adding the scoped control action', () => {
     const compose = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'drivers', 'vacuum_xiaomi_vacuum_max', 'driver.flow.compose.json'), 'utf8'));
     const findById = (items, id) => items.find((item) => item.id === id);
