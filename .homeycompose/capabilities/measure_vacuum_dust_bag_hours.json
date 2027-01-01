@@ -13,5 +13,6 @@
   "decimals": 0,
   "min": 0,
   "uiComponent": "sensor",
+  "insights": true,
   "icon": "/assets/icons/vacuum_dust_bag.svg"
 }

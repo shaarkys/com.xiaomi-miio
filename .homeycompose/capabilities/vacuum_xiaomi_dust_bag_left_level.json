@@ -31,5 +31,6 @@
     "ko": "%"
   },
   "uiComponent": "sensor",
+  "insights": true,
   "icon": "/assets/icons/vacuum_dust_bag.svg"
 }

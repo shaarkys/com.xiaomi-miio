@@ -202,6 +202,88 @@ test('X20 Max base-station mode observes PIID 18 and emits transitions', async (
     assert.equal(flow.events[0].tokens.previous_base_status_code, 0);
 });
 
+test('PIID 18 profiles reconcile washing against the current robot status at 2/2', async () => {
+    for (const suffix of ['d102gl', 'd109gl', 'ov51gl', 'ov43gb', 'ov21gl']) {
+        const { device } = createVacuumDevice('xiaomi.vacuum.' + suffix);
+        const props = device.deviceProperties.get_properties;
+        for (const [did, piid] of [['device_status', 2], ['base_station_working_status', 18]]) {
+            assert.ok(props.some(p => p.did === did && p.siid === 2 && p.piid === piid), suffix + ' ' + did);
+        }
+        for (const status of [1, 4, 5, 6, 8, 10, 16, 17, 18, 19, 21]) {
+            await device._observeX20StatusPoll(rawResult(7));
+            assert.equal(device._x20BaseStationMode, 3);
+            await device._observeX20StatusPoll([...baseResult('{"mode":3}'), ...rawResult(status)]);
+            assert.equal(device._x20BaseStationMode, 0, suffix + ' status ' + status);
+        }
+        for (const mode of [1, 2, 99]) {
+            await device._observeX20StatusPoll([...rawResult(4), ...baseResult({ mode })]);
+            assert.equal(device._x20BaseStationMode, mode);
+        }
+        for (const status of [7, 12, 14, 22, 99, null, [4]]) {
+            await device._observeX20StatusPoll([...rawResult(status), ...baseResult({ mode: 3 })]);
+            assert.equal(device._x20BaseStationMode, 3);
+        }
+        await device._observeX20StatusPoll([{ ...rawResult(4)[0], code: -1 }, ...baseResult({ mode: 3 })]);
+        assert.equal(device._x20BaseStationMode, 3);
+        await device._observeX20StatusPoll(rawResult(5));
+        assert.equal(device._x20BaseStationMode, 0);
+        await device._observeX20StatusPoll(baseResult({ mode: 3 }));
+        assert.equal(device._x20BaseStationMode, 0, 'a partial poll must not revive the cleared wash');
+        await device._observeX20StatusPoll(baseResult({ mode: 0 }));
+        await device._observeX20StatusPoll(baseResult({ mode: 3 }));
+        assert.equal(device._x20BaseStationMode, 3, 'a changed station mode can start a new wash');
+    }
+});
+
+test('a rejected wash stays cleared through partial polls without duplicate Flow transitions', async () => {
+    const { device, flow } = createVacuumDevice('xiaomi.vacuum.d109gl');
+    const washing = baseResult({ mode: 3 });
+    const cleaning = [...rawResult(4), ...washing];
+    await device._observeX20StatusPoll(cleaning);
+    await device._observeX20StatusPoll(washing);
+    await device._observeX20StatusPoll([{ ...rawResult(7)[0], code: -1 }, ...washing]);
+    await device._observeX20StatusPoll(cleaning);
+    assert.equal(device._x20BaseStationMode, 0);
+    assert.equal(flow.events.length, 0);
+    await device._observeX20StatusPoll([...rawResult(7), ...washing]);
+    assert.equal(device._x20BaseStationMode, 3);
+    assert.equal(flow.events.filter(event => event.id === 'x20_base_station_status_changed').length, 1);
+    await device._observeX20StatusPoll(cleaning);
+    device._resetX20StatusTracking();
+    await device._observeX20StatusPoll(washing);
+    assert.equal(device._x20BaseStationMode, 3);
+});
+
+test('standby clears a saved wash after restart even when PIID 18 is unavailable', async () => {
+    for (const station of [[], baseResult('malformed'), [{ ...baseResult({ mode: 1 })[0], code: -1 }]]) {
+        const { device, flow } = createVacuumDevice('xiaomi.vacuum.d109gl');
+        let saved = 'Mop washing';
+        device.hasCapability = id => id === 'vacuum_xiaomi_base_station_status';
+        device.getCapabilityValue = () => saved;
+        device.setCapabilityValue = async (_, value) => { saved = value; };
+        await device._observeX20StatusPoll([...rawResult(1), ...station]);
+        assert.equal(saved, 'Idle');
+        assert.equal(flow.events.length, 0);
+    }
+});
+
+test('failed station display write retries on a later poll without repeating the Flow', async () => {
+    const { device, flow, errors } = createVacuumDevice('xiaomi.vacuum.d102gl');
+    const writes = [];
+    device.hasCapability = () => true;
+    device.setCapabilityValue = async (_, value) => {
+        writes.push(value);
+        if (writes.length === 2) throw new Error('Temporary write failure');
+    };
+    await device._observeX20StatusPoll([...rawResult(7), ...baseResult({ mode: 3 })]);
+    await device._observeX20StatusPoll(rawResult(4));
+    await device._observeX20StatusPoll(rawResult(4));
+    await device._observeX20StatusPoll([...rawResult(4), ...baseResult({ mode: 3 })]);
+    assert.deepEqual(writes, ['Mop washing', 'Idle', 'Idle']);
+    assert.equal(errors.length, 1);
+    assert.equal(flow.events.filter(event => event.id === 'x20_base_station_status_changed').length, 1);
+});
+
 test('malformed base-station values preserve the last valid mode and do not trigger', async () => {
     const { device, flow } = createVacuumDevice('xiaomi.vacuum.d102gl');
 

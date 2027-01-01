@@ -160,6 +160,9 @@ const BASE_STATION_STATUS_MODELS = Object.freeze([
     'xiaomi.vacuum.c102gl'
 ]);
 const PIID18_BASE_STATION_STATUS_MODELS = Object.freeze(['xiaomi.vacuum.d102gl', 'xiaomi.vacuum.d109gl', 'xiaomi.vacuum.ov43gb', 'xiaomi.vacuum.ov21gl', 'xiaomi.vacuum.ov51gl']);
+// Standby, floor work, pause, driving, mapping and return trips. Station work
+// (12/14), charging and model-specific assisted washing are deliberately absent.
+const NON_WASHING_ROBOT_STATUSES = Object.freeze([1, 4, 5, 6, 8, 10, 16, 17, 18, 19, 21]);
 const C102_IDLE_BASE_STATION_STATUS_CODES = Object.freeze([0, 1, 2, 3, 4, 5, 6, 7, 10, 11, 12, 13, 14, 19, 21, 23]);
 const CUSTOM_CLEANUP_DIAGNOSTIC_MODELS = Object.freeze(['xiaomi.vacuum.d102gl', 'xiaomi.vacuum.d109gl', 'xiaomi.vacuum.ov51gl']);
 const CLEAN_TIMES_MODELS = Object.freeze([
@@ -675,6 +678,8 @@ class XiaomiVacuumMiotDeviceMax extends Device {
         this._x20PreviousRawStatusName = undefined;
         this._x20BaseStationMode = undefined;
         this._x20BaseStationModeName = undefined;
+        this._baseStationWritePending = false;
+        this._suppressedStationWash = false;
         this._x20PreviousBaseStationMode = undefined;
         this._x20PreviousBaseStationModeName = undefined;
     }
@@ -741,11 +746,45 @@ class XiaomiVacuumMiotDeviceMax extends Device {
         return C102_IDLE_BASE_STATION_STATUS_CODES.includes(statusCode) ? 0 : null;
     }
 
+    _getPiid18BaseStationMode(result, robotStatus) {
+        const station = this._getX20PollProperty(result, 'base_station_working_status', 2, 18);
+        const mode = station && (station.code === undefined || station.code === 0)
+            ? this._parseX20BaseStationMode(station.value) : null;
+        if (mode !== null && mode !== 3) {
+            this._suppressedStationWash = false;
+            return mode;
+        }
+        // A partial reply repeating an already rejected wash is not a new
+        // transition. A fresh robot reading or a new station mode resolves it.
+        if (robotStatus === null && this._suppressedStationWash) return null;
+        if (robotStatus === 7) {
+            this._suppressedStationWash = false;
+            return 3;
+        }
+
+        // PIID 18 can retain the previous wash or be absent from an otherwise
+        // successful poll. Only a robot reading from this poll can contradict it.
+        if (NON_WASHING_ROBOT_STATUSES.includes(robotStatus)) {
+            const previousWash = this._x20BaseStationMode === 3
+                || (this._x20BaseStationMode === undefined && this.hasCapability?.(BASE_STATION_STATUS_CAPABILITY)
+                    && this.getCapabilityValue?.(BASE_STATION_STATUS_CAPABILITY) === X20_BASE_STATION_MODE_NAMES[3]);
+            if (mode === 3 || previousWash) {
+                this._suppressedStationWash = true;
+                if (this._x20BaseStationMode !== 0) this.log(`[BASE_STATION] Ignoring retained mop wash: robot 2/2=${robotStatus}, station 2/18=${mode ?? 'unavailable'}.`);
+                return 0;
+            }
+        }
+        if (mode === 3) this._suppressedStationWash = false;
+        return mode;
+    }
+
     async _updateBaseStationStatusCapability(modeName) {
+        this._baseStationWritePending = false;
         try {
             if (typeof this.hasCapability !== 'function' || !this.hasCapability(BASE_STATION_STATUS_CAPABILITY)) return;
             await this.setCapabilityValue(BASE_STATION_STATUS_CAPABILITY, modeName);
         } catch (error) {
+            this._baseStationWritePending = true;
             const details = typeof this._getSafeErrorDetails === 'function' ? this._getSafeErrorDetails(error) : (error && error.message) || 'Unknown error';
             if (typeof this.error === 'function') this.error(`[BASE_STATION] Failed to update status capability: ${details}`);
         }
@@ -753,7 +792,11 @@ class XiaomiVacuumMiotDeviceMax extends Device {
 
     async _observeBaseStationMode(baseStationMode) {
         const previousBaseStationMode = this._coerceFiniteX20Number(this._x20BaseStationMode);
-        if (previousBaseStationMode === baseStationMode) return;
+        if (baseStationMode === null || previousBaseStationMode === baseStationMode) {
+            // Retry the display update without emitting the same Flow transition twice.
+            if (this._baseStationWritePending) await this._updateBaseStationStatusCapability(this._x20BaseStationModeName);
+            return;
+        }
 
         const previousBaseStationModeName = this._x20BaseStationModeName;
         const baseStationModeName = this._getX20BaseStationModeName(baseStationMode);
@@ -813,20 +856,20 @@ class XiaomiVacuumMiotDeviceMax extends Device {
     async _observeX20StatusPoll(result) {
         if (!Array.isArray(result)) return;
 
-        if (this._isSupportedX20Device()) {
-            const rawStatusProperty = this._getX20PollProperty(result, 'device_status', 2, 2);
-            const rawStatusCode = this._coerceFiniteX20Number(rawStatusProperty && rawStatusProperty.value);
-            if (rawStatusCode !== null) {
-                const previousStatusCode = this._coerceFiniteX20Number(this._x20RawStatusCode);
-                const previousStatusName = this._x20RawStatusName;
-                const statusName = this._getX20RawStatusName(rawStatusCode);
-                this._x20RawStatusCode = rawStatusCode;
-                this._x20RawStatusName = statusName;
-                if (previousStatusCode !== null && previousStatusCode !== rawStatusCode) {
-                    this._x20PreviousRawStatusCode = previousStatusCode;
-                    this._x20PreviousRawStatusName = previousStatusName || this._getX20RawStatusName(previousStatusCode);
-                    await this._triggerX20StatusTransition('raw', rawStatusCode, previousStatusCode);
-                }
+        const rawStatusProperty = this._getX20PollProperty(result, 'device_status', 2, 2);
+        const rawStatusCode = rawStatusProperty && (rawStatusProperty.code === undefined || rawStatusProperty.code === 0)
+            && ['string', 'number'].includes(typeof rawStatusProperty.value)
+            ? this._coerceFiniteX20Number(rawStatusProperty.value) : null;
+        if (this._isSupportedX20Device() && rawStatusCode !== null) {
+            const previousStatusCode = this._coerceFiniteX20Number(this._x20RawStatusCode);
+            const previousStatusName = this._x20RawStatusName;
+            const statusName = this._getX20RawStatusName(rawStatusCode);
+            this._x20RawStatusCode = rawStatusCode;
+            this._x20RawStatusName = statusName;
+            if (previousStatusCode !== null && previousStatusCode !== rawStatusCode) {
+                this._x20PreviousRawStatusCode = previousStatusCode;
+                this._x20PreviousRawStatusName = previousStatusName || this._getX20RawStatusName(previousStatusCode);
+                await this._triggerX20StatusTransition('raw', rawStatusCode, previousStatusCode);
             }
         }
 
@@ -834,9 +877,9 @@ class XiaomiVacuumMiotDeviceMax extends Device {
 
         const model = getDeviceModelIdentifier(this);
         const baseStationMode = usesPiid18BaseStationStatus(model)
-            ? this._parseX20BaseStationMode((this._getX20PollProperty(result, 'base_station_working_status', 2, 18) || {}).value)
+            ? this._getPiid18BaseStationMode(result, rawStatusCode)
             : this._getC102BaseStationMode(result);
-        if (baseStationMode !== null) await this._observeBaseStationMode(baseStationMode);
+        await this._observeBaseStationMode(baseStationMode);
     }
 
     _registerX20FlowListeners() {

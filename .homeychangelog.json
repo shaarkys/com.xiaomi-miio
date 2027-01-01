@@ -739,5 +739,8 @@
   },
   "3.5.67": {
     "en": "Improved Xiaomi vacuum pairing and X20+ connection reliability with clearer error messages, automatic model detection and smarter reconnection retries, while preserving existing devices and Flows."
+  },
+  "3.5.69": {
+    "en": "Added maintenance sensors for the Xiaomi Robot Vacuum X20 Max, X20 Pro and H50 - remaining life and hours for brushes, filter, dust bag and mop, with dust bag and mop warnings and warning on/off Flow triggers. Based on the H40 work by @HomeAutomationUser. Added optional energy consumption estimation (kWh) for Xiaomi Smart Plug 2 EU."
   }
 }

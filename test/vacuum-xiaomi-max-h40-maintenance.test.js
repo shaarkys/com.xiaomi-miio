@@ -133,6 +133,7 @@ test('pairing and Compose expose the H40 capabilities only on supported models',
         assert.equal(definition.getable, true);
         assert.equal(definition.setable, false);
         assert.equal(definition.type, cap.startsWith('alarm_') ? 'boolean' : 'number');
+        if (definition.type === 'number') assert.equal(definition.insights, true, cap);
     }
 });
 

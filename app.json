@@ -187,7 +187,7 @@
       "게이트웨이"
     ]
   },
-  "version": "3.5.68",
+  "version": "3.5.69",
   "compatibility": ">=12.2.0",
   "platforms": [
     "local"
@@ -38992,6 +38992,7 @@
       "decimals": 0,
       "min": 0,
       "uiComponent": "sensor",
+      "insights": true,
       "icon": "/assets/icons/vacuum_dust_bag.svg"
     },
     "measure_vacuum_filter_hours": {
@@ -39009,6 +39010,7 @@
       "decimals": 0,
       "min": 0,
       "uiComponent": "sensor",
+      "insights": true,
       "icon": "/assets/icons/vacuum_hepa_filter.svg"
     },
     "measure_vacuum_filter_life": {
@@ -39027,6 +39029,7 @@
       "min": 0,
       "max": 100,
       "uiComponent": "sensor",
+      "insights": true,
       "icon": "/assets/icons/vacuum_hepa_filter.svg"
     },
     "measure_vacuum_main_brush_hours": {
@@ -39044,6 +39047,7 @@
       "decimals": 0,
       "min": 0,
       "uiComponent": "sensor",
+      "insights": true,
       "icon": "/assets/icons/vacuum_main_brush.svg"
     },
     "measure_vacuum_main_brush_life": {
@@ -39062,6 +39066,7 @@
       "min": 0,
       "max": 100,
       "uiComponent": "sensor",
+      "insights": true,
       "icon": "/assets/icons/vacuum_main_brush.svg"
     },
     "measure_vacuum_mop_hours": {
@@ -39079,6 +39084,7 @@
       "decimals": 0,
       "min": 0,
       "uiComponent": "sensor",
+      "insights": true,
       "icon": "/assets/icons/vacuum-mop.svg"
     },
     "measure_vacuum_side_brush_hours": {
@@ -39096,6 +39102,7 @@
       "decimals": 0,
       "min": 0,
       "uiComponent": "sensor",
+      "insights": true,
       "icon": "/assets/icons/vacuum_side_brush.svg"
     },
     "measure_vacuum_side_brush_life": {
@@ -39114,6 +39121,7 @@
       "min": 0,
       "max": 100,
       "uiComponent": "sensor",
+      "insights": true,
       "icon": "/assets/icons/vacuum_side_brush.svg"
     },
     "measure_washer_left_time": {
@@ -40960,6 +40968,7 @@
         "ko": "%"
       },
       "uiComponent": "sensor",
+      "insights": true,
       "icon": "/assets/icons/vacuum_dust_bag.svg"
     },
     "vacuum_xiaomi_mop_life_level": {
@@ -40975,6 +40984,7 @@
         "nl": "%"
       },
       "uiComponent": "sensor",
+      "insights": true,
       "icon": "/assets/icons/vacuum-mop.svg"
     },
     "vacuum_xiaomi_mop_mode": {

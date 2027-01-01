@@ -80,6 +80,22 @@ test('replays Living Room refill: paused, washing, then cleaning with retained 2
     assert.equal(events.filter(({ id }) => id === 'statusVacuum').length, 1);
 });
 
+test('a retained wash mode clears when the vacuum resumes floor cleaning, with one station transition', async () => {
+    const { capabilities, events, poll, device } = createDevice();
+    await poll({ status: 7, base: 3, fault: 0 });
+    assert.equal(capabilities.vacuum_xiaomi_base_station_status, 'Mop washing');
+    await poll({ status: 4, base: 3, fault: 0 });
+    await poll({ status: 4, base: 3, fault: 0 });
+    assert.equal(capabilities.vacuumcleaner_state, 'cleaning');
+    assert.equal(capabilities.vacuum_xiaomi_base_station_status, 'Idle');
+    assert.equal(device._x20BaseStationStatusIs(0), true);
+    assert.equal(device._x20BaseStationStatusIs(3), false);
+    assert.deepEqual(events.filter(({ id }) => id === 'x20_base_station_status_changed').map(({ tokens }) => tokens), [{
+        previous_base_status_code: 3, previous_base_status_name: 'Mop washing',
+        base_status_code: 0, base_status_name: 'Idle'
+    }]);
+});
+
 test('replays restart log: charging with retained 210030 but fault object reports no active fault', async () => {
     const { capabilities, settings, poll } = createDevice();
     await poll({ status: 2, water: { code: 0, value: 0 }, ids: { code: 0, value: '{"ts":1788622805,"fault":[0]}' } });

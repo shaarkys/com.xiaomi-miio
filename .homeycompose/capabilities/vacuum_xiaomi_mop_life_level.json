@@ -11,5 +11,6 @@
     "nl": "%"
   },
   "uiComponent": "sensor",
+  "insights": true,
   "icon": "/assets/icons/vacuum-mop.svg"
 }
